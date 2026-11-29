@@ -7,7 +7,9 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   CheckCircle2,
+  Clock,
   Crown,
+  ListOrdered,
   Minus,
   Pencil,
   Plus,
@@ -43,6 +45,7 @@ export default function AdminMatchControlPage() {
     players,
     matches,
     getMatchPlayers,
+    getMatchWaitlist,
     getMatchVotes,
     getPlayerById,
     adminAddPlayerToMatch,
@@ -59,6 +62,10 @@ export default function AdminMatchControlPage() {
   const roster = useMemo(
     () => (match ? getMatchPlayers(match.id) : []),
     [match, getMatchPlayers]
+  );
+  const waitlist = useMemo(
+    () => (match ? getMatchWaitlist(match.id) : []),
+    [match, getMatchWaitlist]
   );
   const votes = useMemo(
     () => (match ? getMatchVotes(match.id) : []),
@@ -131,8 +138,12 @@ export default function AdminMatchControlPage() {
 
   const teamA = roster.filter((r) => r.team === "A");
   const teamB = roster.filter((r) => r.team === "B");
-  const enrolledIds = new Set(roster.map((r) => r.player_id));
+  const enrolledIds = new Set([
+    ...roster.map((r) => r.player_id),
+    ...waitlist.map((w) => w.player_id),
+  ]);
   const availablePlayers = players.filter((p) => !enrolledIds.has(p.id));
+  const isFull = roster.length >= (match.max_players ?? 14);
 
   const avgA = teamA.length
     ? Math.round(
@@ -280,6 +291,7 @@ export default function AdminMatchControlPage() {
           </h1>
           <p className="text-xs text-gray-400">
             {match.location} · {roster.length}/{match.max_players ?? 14} apuntados
+            {waitlist.length > 0 ? ` · ${waitlist.length} en espera` : ""}
             · {votes.length}/{roster.length} votos MVP
             {phase === "voting_open" ? ` · ${remaining}` : ""}
           </p>
@@ -600,9 +612,21 @@ export default function AdminMatchControlPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
-                                adminRemovePlayerFromMatch(match.id, player.id)
-                              }
+                              onClick={async () => {
+                                const res = await adminRemovePlayerFromMatch(
+                                  match.id,
+                                  player.id
+                                );
+                                if (!res.ok) {
+                                  setNotice(
+                                    res.error ?? "No se pudo quitar al jugador."
+                                  );
+                                } else if ((res.promotedCount ?? 0) > 0) {
+                                  setNotice(
+                                    `Jugador retirado. El #1 de la Lista de Espera ha entrado automáticamente en ${team.name} y se le ha enviado aviso.`
+                                  );
+                                }
+                              }}
                               title="Quitar del partido"
                               className="rounded-lg border border-[#1F2937] p-1.5 text-gray-400 hover:border-red-500/40 hover:text-red-400"
                             >
@@ -672,12 +696,88 @@ export default function AdminMatchControlPage() {
         ))}
       </div>
 
-      {/* Admin Quick-Add Players to Team A or Team B */}
+      {/* Waitlist Queue Section (Admin) */}
+      {match.status !== "finished" && waitlist.length > 0 && (
+        <section className="rounded-3xl border border-amber-500/35 bg-[#111827] p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-fut text-xl font-extrabold uppercase text-amber-400 flex items-center gap-2">
+              <ListOrdered size={18} />
+              Lista de Espera por Orden de Llegada ({waitlist.length})
+            </h2>
+            <span className="text-xs text-gray-400">
+              Al quitar un titular o ampliar plazas, el #1 sube automáticamente
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {waitlist.map((w) => (
+              <div
+                key={w.id}
+                className="flex items-center justify-between rounded-xl bg-[#090D16] border border-[#1F2937] px-3 py-2 gap-2"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-fut text-sm font-extrabold ${
+                      w.position === 1
+                        ? "bg-amber-400 text-slate-950"
+                        : "bg-[#111827] border border-[#1F2937] text-amber-400"
+                    }`}
+                  >
+                    #{w.position}
+                  </span>
+                  <div className="truncate">
+                    <div className="text-xs font-bold text-white truncate">
+                      {w.player.nickname}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[10px] text-gray-400">
+                      <span>
+                        {w.player.position} · {w.player.overall}
+                      </span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-0.5 font-mono text-amber-300">
+                        <Clock size={10} />
+                        {new Date(w.joined_at).toLocaleTimeString("es-ES", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          second: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await adminRemovePlayerFromMatch(
+                      match.id,
+                      w.player_id
+                    );
+                    if (!res.ok) {
+                      setNotice(
+                        res.error ?? "No se pudo quitar de la lista de espera."
+                      );
+                    } else {
+                      setNotice(`${w.player.nickname} eliminado de la Lista de Espera.`);
+                    }
+                  }}
+                  title="Quitar de la lista de espera"
+                  className="rounded-lg border border-[#1F2937] p-1.5 text-gray-400 hover:border-red-500/40 hover:text-red-400 shrink-0"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Admin Quick-Add Players to Team A, Team B, or Waitlist */}
       {match.status !== "finished" && availablePlayers.length > 0 && (
         <section className="rounded-3xl border border-[#1F2937] bg-[#111827] p-5 space-y-3">
           <h2 className="font-fut text-xl font-extrabold uppercase text-white flex items-center gap-2">
             <UserPlus size={18} className="text-sky-400" />
-            Añadir jugadores manualmente al partido ({availablePlayers.length})
+            {isFull
+              ? `Añadir jugadores a la Lista de Espera (${availablePlayers.length})`
+              : `Añadir jugadores manualmente al partido (${availablePlayers.length})`}
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
             {availablePlayers.map((p) => (
@@ -694,34 +794,67 @@ export default function AdminMatchControlPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const res = adminAddPlayerToMatch(match.id, p.id, "A");
-                      if (!res.ok) {
-                        setNotice(
-                          res.error ?? "No se pudo añadir el jugador al partido."
-                        );
-                      }
-                    }}
-                    className="rounded-lg bg-sky-500/15 border border-sky-500/35 px-2 py-1 text-[10px] font-bold text-sky-300 hover:bg-sky-500/25"
-                  >
-                    + A
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const res = adminAddPlayerToMatch(match.id, p.id, "B");
-                      if (!res.ok) {
-                        setNotice(
-                          res.error ?? "No se pudo añadir el jugador al partido."
-                        );
-                      }
-                    }}
-                    className="rounded-lg bg-amber-500/15 border border-amber-500/35 px-2 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/25"
-                  >
-                    + B
-                  </button>
+                  {isFull ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await adminAddPlayerToMatch(match.id, p.id);
+                        if (!res.ok) {
+                          setNotice(
+                            res.error ?? "No se pudo añadir a la lista de espera."
+                          );
+                        } else {
+                          setNotice(
+                            `${p.nickname} añadido #${res.queuePosition ?? waitlist.length + 1} en la Lista de Espera.`
+                          );
+                        }
+                      }}
+                      className="rounded-lg bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/25"
+                    >
+                      + Espera
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await adminAddPlayerToMatch(
+                            match.id,
+                            p.id,
+                            "A"
+                          );
+                          if (!res.ok) {
+                            setNotice(
+                              res.error ??
+                                "No se pudo añadir el jugador al partido."
+                            );
+                          }
+                        }}
+                        className="rounded-lg bg-sky-500/15 border border-sky-500/35 px-2 py-1 text-[10px] font-bold text-sky-300 hover:bg-sky-500/25"
+                      >
+                        + A
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await adminAddPlayerToMatch(
+                            match.id,
+                            p.id,
+                            "B"
+                          );
+                          if (!res.ok) {
+                            setNotice(
+                              res.error ??
+                                "No se pudo añadir el jugador al partido."
+                            );
+                          }
+                        }}
+                        className="rounded-lg bg-amber-500/15 border border-amber-500/35 px-2 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/25"
+                      >
+                        + B
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ))}

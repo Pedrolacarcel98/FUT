@@ -10,6 +10,8 @@ import {
   ChevronRight,
   Clock,
   ExternalLink,
+  ListOrdered,
+  Loader2,
   LogIn,
   MapPin,
   MoreVertical,
@@ -18,7 +20,6 @@ import {
   Trash2,
   UserMinus,
   UserPlus,
-  Users,
 } from "lucide-react";
 import { useFutStore } from "@/lib/store";
 import { getEffectiveMatchPhase } from "@/lib/match-phase";
@@ -38,7 +39,13 @@ function useNowTick() {
 
 function getCountdown(targetIso: string, now: number | null) {
   if (now === null) {
-    return { days: null, hours: null, minutes: null, seconds: null, passed: false };
+    return {
+      days: null,
+      hours: null,
+      minutes: null,
+      seconds: null,
+      passed: false,
+    };
   }
   const diff = new Date(targetIso).getTime() - now;
   if (diff <= 0) {
@@ -53,6 +60,14 @@ function getCountdown(targetIso: string, now: number | null) {
   };
 }
 
+function formatArrivalTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString("es-ES", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 export default function HomePage() {
   const {
     matches,
@@ -62,12 +77,14 @@ export default function HomePage() {
     leaveMatch,
     deleteMatch,
     getMatchPlayers,
+    getMatchWaitlist,
     getPlayerCareerStats,
   } = useFutStore();
 
   const now = useNowTick();
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
   const [matchFeedback, setMatchFeedback] = useState<{
     matchId: string;
     type: "ok" | "error";
@@ -93,36 +110,86 @@ export default function HomePage() {
     setMatchFeedback({ matchId, type, text });
     setTimeout(() => {
       setMatchFeedback((prev) => (prev?.matchId === matchId ? null : prev));
-    }, 3500);
+    }, 4500);
   };
 
-  const handleJoinOrSwitch = (
+  const handleJoinOrSwitch = async (
     matchId: string,
     team: "A" | "B",
-    teamName: string
+    teamName: string,
+    maxPlayers: number
   ) => {
-    const res = joinOrSwitchTeam(matchId, team);
+    if (busyMatchId === matchId) return;
+    setBusyMatchId(matchId);
+    const res = await joinOrSwitchTeam(matchId, team);
+    setBusyMatchId(null);
+
     if (!res.ok) {
       showMatchToast(
         matchId,
         "error",
-        res.error ?? "No se pudo completar el cambio."
+        res.error ?? "No se pudo completar la inscripción."
+      );
+      return;
+    }
+
+    if (res.action === "waitlisted") {
+      showMatchToast(
+        matchId,
+        "ok",
+        `¡El cupo (${maxPlayers}/${maxPlayers}) se acaba de completar! Has entrado #${
+          res.queuePosition ?? 1
+        } en la Lista de Espera por orden de llegada.`
+      );
+    } else if (res.action === "switched") {
+      showMatchToast(matchId, "ok", `Te has cambiado a ${teamName}.`);
+    } else {
+      showMatchToast(matchId, "ok", `¡Apuntado en ${teamName}!`);
+    }
+  };
+
+  const handleJoinWaitlist = async (matchId: string) => {
+    if (busyMatchId === matchId) return;
+    setBusyMatchId(matchId);
+    const res = await joinOrSwitchTeam(matchId);
+    setBusyMatchId(null);
+
+    if (!res.ok) {
+      showMatchToast(
+        matchId,
+        "error",
+        res.error ?? "No se pudo entrar en la Lista de Espera."
+      );
+      return;
+    }
+
+    if (res.action === "joined") {
+      showMatchToast(
+        matchId,
+        "ok",
+        "¡Justo había quedado una plaza libre y has entrado directamente al partido!"
       );
     } else {
       showMatchToast(
         matchId,
         "ok",
-        res.action === "switched"
-          ? `Te has cambiado a ${teamName}.`
-          : `¡Apuntado en ${teamName}!`
+        `Estás #${
+          res.queuePosition ?? 1
+        } en la Lista de Espera. Si alguien se desapunta, el #1 entra automáticamente.`
       );
     }
   };
 
-  const handleLeave = (matchId: string) => {
-    const res = leaveMatch(matchId);
+  const handleLeave = async (matchId: string) => {
+    if (busyMatchId === matchId) return;
+    setBusyMatchId(matchId);
+    const res = await leaveMatch(matchId);
+    setBusyMatchId(null);
+
     if (!res.ok) {
       showMatchToast(matchId, "error", res.error ?? "No se pudo desapuntar.");
+    } else if (res.outcome === "left_waitlist") {
+      showMatchToast(matchId, "ok", "Has salido de la Lista de Espera.");
     } else {
       showMatchToast(matchId, "ok", "Te has desapuntado de la convocatoria.");
     }
@@ -152,11 +219,12 @@ export default function HomePage() {
       {openMatches.length > 0 ? (
         openMatches.map((match) => {
           const roster = getMatchPlayers(match.id);
+          const waitlist = getMatchWaitlist(match.id);
           const teamA = roster.filter((mp) => mp.team === "A");
           const teamB = roster.filter((mp) => mp.team === "B");
           const maxPlayers = match.max_players ?? 14;
           const isFull = roster.length >= maxPlayers;
-          const maxPerTeam = Math.ceil(maxPlayers / 2);
+          const isBusy = busyMatchId === match.id;
 
           const avgA = teamA.length
             ? Math.round(
@@ -177,6 +245,9 @@ export default function HomePage() {
           const myEntry = currentPlayer
             ? roster.find((mp) => mp.player_id === currentPlayer.id)
             : undefined;
+          const myWaitlistEntry = currentPlayer
+            ? waitlist.find((w) => w.player_id === currentPlayer.id)
+            : undefined;
 
           const feedback =
             matchFeedback?.matchId === match.id ? matchFeedback : null;
@@ -192,13 +263,17 @@ export default function HomePage() {
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
                       isFull
-                        ? "bg-red-500/15 border-red-400/40 text-red-300"
+                        ? "bg-amber-500/15 border-amber-400/40 text-amber-300"
                         : "bg-sky-500/15 border-sky-400/35 text-sky-300"
                     }`}
                   >
                     <Sparkles size={12} />{" "}
                     {isFull
-                      ? `CUPO CUBIERTO · YA HAY ${roster.length}/${maxPlayers} JUGADORES`
+                      ? `CUPO CUBIERTO (${roster.length}/${maxPlayers})${
+                          waitlist.length > 0
+                            ? ` · ${waitlist.length} EN LISTA DE ESPERA`
+                            : ""
+                        }`
                       : `Convocatoria Abierta (${roster.length}/${maxPlayers})`}
                   </span>
                   <h2 className="mt-2 font-fut text-2xl sm:text-3xl font-extrabold uppercase text-white">
@@ -322,8 +397,8 @@ export default function HomePage() {
               {!currentPlayer && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
                   <span className="text-xs text-amber-200">
-                    Inicia sesión con tu cuenta de jugador para apuntarte a un
-                    equipo o cambiarte antes del partido.
+                    Inicia sesión con tu cuenta de jugador para apuntarte por
+                    orden de llegada o entrar en la lista de espera.
                   </span>
                   <Link
                     href="/auth"
@@ -397,7 +472,7 @@ export default function HomePage() {
                             {col.name}
                           </h3>
                           <span className="text-xs font-bold text-gray-400">
-                            ({col.members.length}/{maxPerTeam})
+                            ({col.members.length})
                           </span>
                         </div>
                         <span
@@ -440,33 +515,63 @@ export default function HomePage() {
                           {isInThisTeam ? (
                             <button
                               type="button"
+                              disabled={isBusy}
                               onClick={() => handleLeave(match.id)}
-                              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 text-xs font-bold text-red-300 hover:bg-red-500/25 transition"
+                              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 text-xs font-bold text-red-300 hover:bg-red-500/25 transition disabled:opacity-50"
                             >
-                              <UserMinus size={14} /> Desapuntarme
+                              {isBusy ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <UserMinus size={14} />
+                              )}
+                              Desapuntarme
                             </button>
                           ) : isInOtherTeam ? (
                             <button
                               type="button"
+                              disabled={isBusy}
                               onClick={() =>
-                                handleJoinOrSwitch(match.id, col.side, col.name)
+                                handleJoinOrSwitch(
+                                  match.id,
+                                  col.side,
+                                  col.name,
+                                  maxPlayers
+                                )
                               }
-                              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#1F2937] bg-[#090D16] px-3 py-2 text-xs font-bold text-white hover:border-amber-400 hover:text-amber-300 transition"
+                              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#1F2937] bg-[#090D16] px-3 py-2 text-xs font-bold text-white hover:border-amber-400 hover:text-amber-300 transition disabled:opacity-50"
                             >
-                              <ArrowLeftRight size={14} />
+                              {isBusy ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <ArrowLeftRight size={14} />
+                              )}
                               {`Cambiarme a ${col.name}`}
                             </button>
-                          ) : (
+                          ) : !isFull ? (
                             <button
                               type="button"
+                              disabled={isBusy}
                               onClick={() =>
-                                handleJoinOrSwitch(match.id, col.side, col.name)
+                                handleJoinOrSwitch(
+                                  match.id,
+                                  col.side,
+                                  col.name,
+                                  maxPlayers
+                                )
                               }
-                              className={`w-full flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition active:scale-[0.98] ${col.joinBtn}`}
+                              className={`w-full flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition active:scale-[0.98] disabled:opacity-50 ${col.joinBtn}`}
                             >
-                              <UserPlus size={14} />
+                              {isBusy ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <UserPlus size={14} />
+                              )}
                               {`Apuntarme a ${col.name}`}
                             </button>
+                          ) : (
+                            <div className="rounded-xl border border-[#1F2937] bg-[#090D16]/70 px-3 py-2 text-center text-[11px] font-semibold text-gray-400">
+                              Cupo completo ({roster.length}/{maxPlayers})
+                            </div>
                           )}
                         </div>
                       )}
@@ -474,6 +579,113 @@ export default function HomePage() {
                   );
                 })}
               </div>
+
+              {/* Public Waitlist Section (shown whenever match is full or queue has entries) */}
+              {(isFull || waitlist.length > 0) && (
+                <div className="rounded-2xl border border-amber-500/30 bg-[#090D16] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <ListOrdered size={16} className="text-amber-400" />
+                        <h3 className="font-fut text-lg font-extrabold uppercase text-white">
+                          Lista de Espera por Orden de Llegada ({waitlist.length})
+                        </h3>
+                      </div>
+                      <p className="text-[11px] text-gray-400 mt-0.5">
+                        Si un titular se desapunta, el <strong className="text-amber-300">#1</strong> entra automáticamente en su lugar y recibe aviso por correo.
+                      </p>
+                    </div>
+
+                    {currentPlayer && !myEntry && (
+                      <div>
+                        {myWaitlistEntry ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleLeave(match.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-3.5 py-2 text-xs font-bold text-red-300 hover:bg-red-500/25 transition disabled:opacity-50"
+                          >
+                            {isBusy ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <UserMinus size={14} />
+                            )}
+                            Salir de la cola (#{myWaitlistEntry.position})
+                          </button>
+                        ) : isFull ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleJoinWaitlist(match.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 active:scale-95 transition disabled:opacity-50"
+                          >
+                            {isBusy ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <UserPlus size={14} />
+                            )}
+                            Apuntarme a la Lista de Espera
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+
+                  {waitlist.length > 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {waitlist.map((w) => {
+                        const isMe = currentPlayer?.id === w.player_id;
+                        return (
+                          <button
+                            type="button"
+                            key={w.id}
+                            onClick={() => setSelectedPlayer(w.player)}
+                            className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left transition ${
+                              isMe
+                                ? "border-emerald-400/50 bg-emerald-500/10"
+                                : w.position === 1
+                                ? "border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15"
+                                : "border-[#1F2937] bg-[#111827] hover:border-gray-600"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-fut text-sm font-extrabold ${
+                                  w.position === 1
+                                    ? "bg-amber-400 text-slate-950"
+                                    : "bg-[#090D16] border border-[#1F2937] text-amber-400"
+                                }`}
+                              >
+                                #{w.position}
+                              </span>
+                              <div className="truncate">
+                                <div className="text-xs font-bold text-white truncate">
+                                  {w.player.nickname}
+                                  {isMe ? " (Tú)" : ""}
+                                </div>
+                                <div className="text-[10px] text-gray-400">
+                                  {w.player.position} · Media {w.player.overall}
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              title="Hora exacta de llegada registrada en servidor"
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#090D16] border border-[#1F2937] px-2 py-0.5 text-[10px] font-mono text-gray-300 shrink-0 ml-2"
+                            >
+                              <Clock size={10} className="text-amber-400" />
+                              {formatArrivalTime(w.joined_at)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-gray-500">
+                      Nadie en lista de espera todavía. Sé el primero en apuntarte por si se libera un hueco.
+                    </p>
+                  )}
+                </div>
+              )}
             </section>
           );
         })

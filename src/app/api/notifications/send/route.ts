@@ -5,6 +5,7 @@ import {
   sendMvpAwardEmail,
   sendNewMatchEmail,
   sendTestEmail,
+  sendWaitlistPromotedEmail,
   sendWelcomeEmail,
 } from "@/lib/mailer";
 import { isDeliverableEmail, isValidEmail } from "@/lib/validation";
@@ -92,6 +93,26 @@ export async function POST(req: Request) {
           scoreB: Number(body.scoreB ?? 0),
           newOverall: Number(body.newOverall ?? 70),
           promotedToTotw: Boolean(body.promotedToTotw),
+        });
+        return NextResponse.json({ ok: true, sent: 1 });
+      }
+
+      case "waitlist_promoted": {
+        if (!isDeliverableEmail(body.to)) {
+          return NextResponse.json({
+            ok: false,
+            skipped: true,
+            error: "El jugador promocionado no tiene un correo entregable.",
+          });
+        }
+        await sendWaitlistPromotedEmail({
+          to: body.to,
+          nickname: String(body.nickname || "JUGADOR"),
+          matchDate: String(body.matchDate),
+          location: String(body.location || "Campo por confirmar"),
+          teamAName: String(body.teamAName || "Equipo Claro"),
+          teamBName: String(body.teamBName || "Equipo Oscuro"),
+          assignedTeamName: String(body.assignedTeamName || "Convocados"),
         });
         return NextResponse.json({ ok: true, sent: 1 });
       }

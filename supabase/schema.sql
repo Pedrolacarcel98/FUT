@@ -57,8 +57,21 @@ CREATE TABLE IF NOT EXISTS match_players (
   team TEXT NOT NULL CHECK (team IN ('A', 'B')),
   goals INT NOT NULL DEFAULT 0,
   assists INT NOT NULL DEFAULT 0,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   UNIQUE(match_id, player_id)
 );
+
+-- 3b. Lista de Espera por Estricto Orden de Llegada
+CREATE TABLE IF NOT EXISTS match_waitlist (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  match_id UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  player_id UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  seq BIGSERIAL NOT NULL,
+  UNIQUE(match_id, player_id)
+);
+CREATE INDEX IF NOT EXISTS idx_match_waitlist_order
+  ON match_waitlist (match_id, joined_at ASC, seq ASC);
 
 -- 4. Votaciones MVP Post-Partido
 CREATE TABLE IF NOT EXISTS match_votes (
@@ -111,6 +124,7 @@ CREATE TABLE IF NOT EXISTS subscribers (
 ALTER TABLE players ENABLE ROW LEVEL SECURITY;
 ALTER TABLE matches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE match_players ENABLE ROW LEVEL SECURITY;
+ALTER TABLE match_waitlist ENABLE ROW LEVEL SECURITY;
 ALTER TABLE match_votes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE match_ratings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE player_rating_history ENABLE ROW LEVEL SECURITY;
@@ -120,6 +134,7 @@ ALTER TABLE subscribers ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Public read players" ON players FOR SELECT USING (true);
 CREATE POLICY "Public read matches" ON matches FOR SELECT USING (true);
 CREATE POLICY "Public read match_players" ON match_players FOR SELECT USING (true);
+CREATE POLICY "Public read match_waitlist" ON match_waitlist FOR SELECT USING (true);
 CREATE POLICY "Public read match_votes" ON match_votes FOR SELECT USING (true);
 CREATE POLICY "Public read match_ratings" ON match_ratings FOR SELECT USING (true);
 CREATE POLICY "Public read rating_history" ON player_rating_history FOR SELECT USING (true);
@@ -142,3 +157,6 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+
+-- Nota: Ejecutar también supabase/migrations/20261129_waitlist_atomic.sql para instalar
+-- las funciones RPC transaccionales join_match_atomic, leave_match_atomic y promote_waitlist_slots_atomic.

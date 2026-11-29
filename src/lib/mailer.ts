@@ -270,6 +270,58 @@ export async function sendMvpAwardEmail(params: {
   });
 }
 
+export async function sendWaitlistPromotedEmail(params: {
+  to: string;
+  nickname: string;
+  matchDate: string;
+  location: string;
+  teamAName: string;
+  teamBName: string;
+  assignedTeamName: string;
+}) {
+  const { transporter, gmailUser } = getTransporter();
+  const { appUrl } = getMailerConfig();
+  const dateObj = new Date(params.matchDate);
+  const formattedDate = dateObj.toLocaleDateString("es-ES", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+  const formattedTime = dateObj.toLocaleTimeString("es-ES", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    params.location
+  )}`;
+
+  const html = wrapEmailLayout(
+    `¡Estás dentro, ${params.nickname}!`,
+    `
+      <p style="margin:0 0 14px 0;">Se ha liberado una plaza en <strong style="color:#FFFFFF;">${params.teamAName} vs ${params.teamBName}</strong> y, al ser el <strong style="color:#FBBF24;">#1 de la Lista de Espera</strong>, has entrado automáticamente en la convocatoria.</p>
+      <div style="background-color:#090D16;border:1px solid rgba(16,185,129,0.45);border-radius:16px;padding:16px;margin-bottom:22px;">
+        <div style="margin-bottom:8px;">👕 Equipo asignado: <strong style="color:#34D399;">${params.assignedTeamName}</strong></div>
+        <div style="margin-bottom:8px;">📅 <strong style="color:#FFFFFF;">${formattedDate}</strong> a las <strong style="color:#FBBF24;">${formattedTime}h</strong></div>
+        <div>📍 <a href="${mapsUrl}" style="color:#34D399;text-decoration:none;">${params.location}</a></div>
+      </div>
+      <p style="margin:0 0 18px 0;font-size:12px;color:#9CA3AF;">Si finalmente no puedes asistir, entra en la app y desapúntate cuanto antes para ceder tu puesto al siguiente compañero en cola.</p>
+      <div style="text-align:center;">
+        <a href="${appUrl}" style="display:inline-block;background-color:#10B981;color:#090D16;text-decoration:none;font-weight:900;letter-spacing:0.05em;text-transform:uppercase;padding:13px 26px;border-radius:14px;font-size:13px;">
+          Ver convocatoria
+        </a>
+      </div>
+    `,
+    "⚡ Plaza Confirmada desde Lista de Espera"
+  );
+
+  await transporter.sendMail({
+    from: `"FUT Pachangas" <${gmailUser}>`,
+    to: params.to,
+    subject: `⚡ ¡Plaza confirmada ${params.nickname}! Entras a ${params.teamAName} vs ${params.teamBName}`,
+    html,
+  });
+}
+
 export async function sendTestEmail(to: string) {
   const { transporter, gmailUser } = getTransporter();
   const html = wrapEmailLayout(

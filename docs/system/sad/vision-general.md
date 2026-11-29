@@ -14,7 +14,7 @@ Todos los niveles inferiores (`SSRS`, `SSD`, `SWDD`) se organizan estrictamente 
 | **UI Compartida** | `ui-fut` | Renderizado de cartas FUT, modal interactivo 3D + exportación PNG, navegación inferior y banner PWA | `src/components/` |
 | **Dominio y Estado** | `core-domain` | Store cliente (`FutStoreProvider`), cálculo de estado de forma, progresión post-partido, balanceador de equipos, fases de partido y reescalado de fotos | `src/lib/` + `src/types/fut.ts` |
 | **Backend BFF** | `api-backend` | Route Handlers de Next.js (`/api/db`, `/api/notifications/send`, `/api/cron/keep-alive`), cliente Supabase servidor y servicio Nodemailer | `src/app/api/` + `src/lib/supabase/` + `src/lib/mailer.ts` |
-| **Persistencia** | `db-supabase` | Esquema relacional PostgreSQL (7 tablas), políticas RLS y bucket público de avatares | `supabase/schema.sql` + Supabase Storage |
+| **Persistencia** | `db-supabase` | Esquema relacional PostgreSQL (8 tablas + 3 RPCs transaccionales), políticas RLS y bucket público de avatares | `supabase/schema.sql` + `supabase/migrations/` + Supabase Storage |
 
 ## Diagrama de arquitectura
 
@@ -62,11 +62,12 @@ flowchart TB
 
 ## Roles del sistema
 - **Visitante anónimo:** consulta convocatorias abiertas, álbum de cartas y rankings/historial.
-- **Jugador registrado:** gestiona su perfil y foto, se apunta libremente a cualquier equipo (hasta alcanzar el cupo total `max_players` del partido, validado en cliente y en `POST /api/db`), cambia de equipo o se desapunta antes del inicio, y emite voto MVP (sin autovoto) durante la ventana de 7 días tras el inicio del partido.
+- **Jugador registrado:** gestiona su perfil y foto, se apunta por estricto orden de llegada a cualquier equipo (hasta alcanzar el cupo global `max_players`; a partir de ahí entra automáticamente en `match_waitlist` con timestamp de servidor `HH:mm:ss` y autopromoción + email si queda vacante), cambia de equipo o se desapunta antes del inicio, y emite voto MVP (sin autovoto) durante la ventana de 7 días tras el inicio del partido.
 - **Administrador:** crea/edita/elimina jugadores y cartas (medias 1–99 y rarezas especiales), gestiona partidos, autobalancea equipos, registra goles/asistencias y cierra partidos aplicando la progresión de forma y MVP/TOTW.
 
 ## Decisiones y deuda técnica conocida
 - **Progresión y estado de forma:** documentado en [`ADR-001`](../../decisions/ADR-001-progresion-y-bonus-rendimiento.md).
+- **Orden de llegada, control de concurrencia (`FOR UPDATE`) y lista de espera:** documentado en [`ADR-002`](../../decisions/ADR-002-orden-llegada-y-lista-espera.md).
 - **Deuda técnica de seguridad (aparcada — Bloque 2):**
   1. `POST /api/db` y `POST /api/notifications/send` operan sin autenticación de servidor; las credenciales admin actuales viven en cliente (`src/lib/store.tsx`).
   2. `players.password` se almacena en texto plano y la policy `Public read players` (`FOR SELECT USING (true)`) expone las columnas de `players` vía `anon` key.

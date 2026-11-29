@@ -76,9 +76,8 @@ FUT/
 
 ### MOD-DB-SUPABASE — Esquema Relacional y Persistencia
 - **Ruta:** `supabase/`
-- **Ficheros:** 1 (`schema.sql`)
-- **Líneas medidas:** 144
-- **Interfaces:** Tablas `players`, `matches`, `match_players`, `match_votes`, `match_ratings`, `player_rating_history`, `subscribers`; Storage bucket público `avatars`.
+- **Ficheros:** 2 (`schema.sql`, `migrations/20261129_waitlist_atomic.sql`)
+- **Interfaces:** Tablas `players`, `matches`, `match_players`, `match_waitlist`, `match_votes`, `match_ratings`, `player_rating_history`, `subscribers`; RPCs `join_match_atomic`, `leave_match_atomic`, `promote_waitlist_slots_atomic`; Storage bucket público `avatars`.
 - **Dependencias:** Ninguna (capa base)
 - **Propósito:** Persistencia PostgreSQL con columna generada `players.overall`, integridad referencial en cascada y políticas RLS.
 

@@ -145,6 +145,15 @@ export interface MatchPlayer {
   team: "A" | "B";
   goals: number;
   assists: number;
+  joined_at?: string;
+}
+
+export interface MatchWaitlistEntry {
+  id: string;
+  match_id: string;
+  player_id: string;
+  joined_at: string;
+  seq?: number;
 }
 
 export interface MatchVote {

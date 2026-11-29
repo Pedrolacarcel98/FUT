@@ -3,6 +3,8 @@ import {
   getSupabaseAdmin,
   isSupabaseServerConfigured,
 } from "@/lib/supabase/server";
+import { isMailerConfigured, sendWaitlistPromotedEmail } from "@/lib/mailer";
+import { isDeliverableEmail } from "@/lib/validation";
 import type { Player } from "@/types/fut";
 
 export const runtime = "nodejs";
@@ -40,6 +42,80 @@ async function maybeUploadAvatar(
   }
 }
 
+interface PromotedRecord {
+  player_id: string;
+  team: "A" | "B";
+  removed_waitlist_id?: string;
+  match_player?: Record<string, unknown>;
+}
+
+function isMissingRelationOrRpc(msg?: string | null, code?: string | null): boolean {
+  const m = (msg ?? "").toLowerCase();
+  return (
+    code === "42P01" ||
+    code === "PGRST202" ||
+    code === "PGRST205" ||
+    m.includes("match_waitlist") ||
+    m.includes("could not find the function") ||
+    m.includes("does not exist")
+  );
+}
+
+async function notifyPromotedPlayers(
+  matchId: string,
+  promoted: PromotedRecord[]
+): Promise<void> {
+  if (!promoted.length || !isMailerConfigured()) return;
+  try {
+    const supabase = getSupabaseAdmin();
+    const playerIds = promoted.map((p) => p.player_id);
+    const [{ data: matchRow }, { data: playerRows }] = await Promise.all([
+      supabase
+        .from("matches")
+        .select("match_date, location, team_a_name, team_b_name")
+        .eq("id", matchId)
+        .maybeSingle(),
+      supabase
+        .from("players")
+        .select("id, nickname, email, notify_emails")
+        .in("id", playerIds),
+    ]);
+    if (!matchRow || !playerRows) return;
+
+    const playerById = new Map(
+      playerRows.map((r: Record<string, unknown>) => [String(r.id), r])
+    );
+
+    await Promise.all(
+      promoted.map(async (item) => {
+        const pl = playerById.get(item.player_id);
+        if (!pl || pl.notify_emails === false) return;
+        const email = typeof pl.email === "string" ? pl.email : "";
+        if (!isDeliverableEmail(email)) return;
+        const assignedTeamName =
+          item.team === "B"
+            ? String(matchRow.team_b_name || "Equipo Oscuro")
+            : String(matchRow.team_a_name || "Equipo Claro");
+        try {
+          await sendWaitlistPromotedEmail({
+            to: email,
+            nickname: String(pl.nickname || "JUGADOR"),
+            matchDate: String(matchRow.match_date),
+            location: String(matchRow.location || "Campo por confirmar"),
+            teamAName: String(matchRow.team_a_name || "Equipo Claro"),
+            teamBName: String(matchRow.team_b_name || "Equipo Oscuro"),
+            assignedTeamName,
+          });
+        } catch (err) {
+          console.warn("Error enviando email de promoción desde lista de espera:", err);
+        }
+      })
+    );
+  } catch (err) {
+    console.warn("Error preparando notificación de lista de espera:", err);
+  }
+}
+
 export async function GET() {
   if (!isSupabaseServerConfigured()) {
     return NextResponse.json(
@@ -54,6 +130,7 @@ export async function GET() {
       playersRes,
       matchesRes,
       matchPlayersRes,
+      waitlistRes,
       votesRes,
       historyRes,
       subscribersRes,
@@ -61,6 +138,11 @@ export async function GET() {
       supabase.from("players").select("*").order("created_at", { ascending: false }),
       supabase.from("matches").select("*").order("match_date", { ascending: false }),
       supabase.from("match_players").select("*"),
+      supabase
+        .from("match_waitlist")
+        .select("*")
+        .order("joined_at", { ascending: true })
+        .order("seq", { ascending: true }),
       supabase.from("match_votes").select("*"),
       supabase
         .from("player_rating_history")
@@ -78,7 +160,11 @@ export async function GET() {
       matchPlayersRes.error ||
       votesRes.error ||
       historyRes.error ||
-      subscribersRes.error;
+      subscribersRes.error ||
+      (waitlistRes.error &&
+      !isMissingRelationOrRpc(waitlistRes.error.message, waitlistRes.error.code)
+        ? waitlistRes.error
+        : null);
 
     if (firstError) {
       return NextResponse.json(
@@ -101,6 +187,7 @@ export async function GET() {
         players: safePlayers,
         matches: matchesRes.data ?? [],
         matchPlayers: matchPlayersRes.data ?? [],
+        matchWaitlist: waitlistRes.error ? [] : (waitlistRes.data ?? []),
         votes: votesRes.data ?? [],
         ratingHistory: historyRes.data ?? [],
         subscribers: subscribersRes.data ?? [],
@@ -301,6 +388,7 @@ export async function POST(req: Request) {
       }
 
       case "updateMatchDetails": {
+        const matchId = String(payload.matchId);
         const { error } = await supabase
           .from("matches")
           .update({
@@ -312,11 +400,24 @@ export async function POST(req: Request) {
             team_a_color: payload.team_a_color,
             team_b_color: payload.team_b_color,
           })
-          .eq("id", String(payload.matchId));
+          .eq("id", matchId);
         if (error) {
           return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
         }
-        return NextResponse.json({ ok: true });
+
+        // If max_players was increased and players are waiting in queue, auto-promote in FIFO order
+        let promoted: PromotedRecord[] = [];
+        const { data: promoRes, error: promoErr } = await supabase.rpc(
+          "promote_waitlist_slots_atomic",
+          { p_match_id: matchId }
+        );
+        if (!promoErr && promoRes && Array.isArray(promoRes.promoted)) {
+          promoted = promoRes.promoted as PromotedRecord[];
+          if (promoted.length > 0) {
+            await notifyPromotedPlayers(matchId, promoted);
+          }
+        }
+        return NextResponse.json({ ok: true, promoted });
       }
 
       case "deleteMatch": {
@@ -328,6 +429,176 @@ export async function POST(req: Request) {
           return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
         }
         return NextResponse.json({ ok: true });
+      }
+
+      case "joinMatchAtomic": {
+        const matchId = String(payload.matchId);
+        const playerId = String(payload.playerId);
+        const team =
+          payload.team === "A" || payload.team === "B" ? payload.team : null;
+        const isAdmin = Boolean(payload.isAdmin);
+
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc(
+          "join_match_atomic",
+          {
+            p_match_id: matchId,
+            p_player_id: playerId,
+            p_team: team,
+            p_is_admin: isAdmin,
+          }
+        );
+
+        if (!rpcErr && rpcRes) {
+          const parsed = rpcRes as Record<string, unknown>;
+          if (parsed.ok === false) {
+            return NextResponse.json(parsed, { status: 400 });
+          }
+          return NextResponse.json(parsed);
+        }
+
+        if (rpcErr && !isMissingRelationOrRpc(rpcErr.message, rpcErr.code)) {
+          return NextResponse.json(
+            { ok: false, error: rpcErr.message },
+            { status: 400 }
+          );
+        }
+
+        // Fallback pre-migration when SQL RPC hasn't been executed yet
+        const [{ data: existingMp }, { data: matchRow }, { count: currentCount }] =
+          await Promise.all([
+            supabase
+              .from("match_players")
+              .select("*")
+              .eq("match_id", matchId)
+              .eq("player_id", playerId)
+              .maybeSingle(),
+            supabase
+              .from("matches")
+              .select("max_players, status, match_date")
+              .eq("id", matchId)
+              .maybeSingle(),
+            supabase
+              .from("match_players")
+              .select("id", { count: "exact", head: true })
+              .eq("match_id", matchId),
+          ]);
+
+        if (!matchRow) {
+          return NextResponse.json(
+            { ok: false, error: "Partido no encontrado." },
+            { status: 404 }
+          );
+        }
+
+        if (existingMp) {
+          const nextTeam = team ?? existingMp.team;
+          if (nextTeam !== existingMp.team) {
+            const { data: updated, error: uErr } = await supabase
+              .from("match_players")
+              .update({ team: nextTeam })
+              .eq("id", existingMp.id)
+              .select("*")
+              .single();
+            if (uErr) {
+              return NextResponse.json({ ok: false, error: uErr.message }, { status: 400 });
+            }
+            return NextResponse.json({
+              ok: true,
+              outcome: "switched",
+              match_player: updated,
+            });
+          }
+          return NextResponse.json({
+            ok: true,
+            outcome: "already_joined",
+            match_player: existingMp,
+          });
+        }
+
+        const maxPlayers = matchRow.max_players ?? 14;
+        if ((currentCount ?? 0) >= maxPlayers) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: `CUPO CUBIERTO (${maxPlayers}/${maxPlayers}). Ejecuta la migración SQL en Supabase para activar la Lista de Espera.`,
+            },
+            { status: 400 }
+          );
+        }
+
+        const assignedTeam = team ?? "A";
+        const { data: inserted, error: iErr } = await supabase
+          .from("match_players")
+          .insert({
+            match_id: matchId,
+            player_id: playerId,
+            team: assignedTeam,
+            goals: 0,
+            assists: 0,
+          })
+          .select("*")
+          .single();
+
+        if (iErr) {
+          return NextResponse.json({ ok: false, error: iErr.message }, { status: 400 });
+        }
+
+        return NextResponse.json({
+          ok: true,
+          outcome: "joined",
+          match_player: inserted,
+        });
+      }
+
+      case "leaveMatchAtomic": {
+        const matchId = String(payload.matchId);
+        const playerId = String(payload.playerId);
+        const isAdmin = Boolean(payload.isAdmin);
+
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc(
+          "leave_match_atomic",
+          {
+            p_match_id: matchId,
+            p_player_id: playerId,
+            p_is_admin: isAdmin,
+          }
+        );
+
+        if (!rpcErr && rpcRes) {
+          const parsed = rpcRes as Record<string, unknown>;
+          if (parsed.ok === false) {
+            return NextResponse.json(parsed, { status: 400 });
+          }
+          const promoted = Array.isArray(parsed.promoted)
+            ? (parsed.promoted as PromotedRecord[])
+            : [];
+          if (promoted.length > 0) {
+            await notifyPromotedPlayers(matchId, promoted);
+          }
+          return NextResponse.json(parsed);
+        }
+
+        if (rpcErr && !isMissingRelationOrRpc(rpcErr.message, rpcErr.code)) {
+          return NextResponse.json(
+            { ok: false, error: rpcErr.message },
+            { status: 400 }
+          );
+        }
+
+        // Fallback pre-migration
+        const { error: delErr } = await supabase
+          .from("match_players")
+          .delete()
+          .eq("match_id", matchId)
+          .eq("player_id", playerId);
+        if (delErr) {
+          return NextResponse.json({ ok: false, error: delErr.message }, { status: 400 });
+        }
+        return NextResponse.json({
+          ok: true,
+          outcome: "left_match",
+          promoted: [],
+        });
       }
 
       case "upsertMatchPlayer": {

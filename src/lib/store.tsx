@@ -16,6 +16,7 @@ import {
   type MatchPlayer,
   type MatchRating,
   type MatchVote,
+  type MatchWaitlistEntry,
   type Player,
   type PlayerCareerStats,
   type PlayerRatingHistory,
@@ -48,6 +49,7 @@ interface PersistedState {
   players: Player[];
   matches: Match[];
   matchPlayers: MatchPlayer[];
+  matchWaitlist: MatchWaitlistEntry[];
   votes: MatchVote[];
   ratings: MatchRating[];
   ratingHistory: PlayerRatingHistory[];
@@ -59,6 +61,7 @@ interface FutStoreContextValue {
   players: Player[];
   matches: Match[];
   matchPlayers: MatchPlayer[];
+  matchWaitlist: MatchWaitlistEntry[];
   votes: MatchVote[];
   ratings: MatchRating[];
   ratingHistory: PlayerRatingHistory[];
@@ -127,15 +130,32 @@ interface FutStoreContextValue {
   deleteMatch: (matchId: string) => void;
   joinOrSwitchTeam: (
     matchId: string,
-    team: "A" | "B"
-  ) => { ok: boolean; action?: "joined" | "switched"; error?: string };
-  leaveMatch: (matchId: string) => { ok: boolean; error?: string };
+    team?: "A" | "B"
+  ) => Promise<{
+    ok: boolean;
+    action?: "joined" | "switched" | "waitlisted" | "already_joined";
+    queuePosition?: number;
+    error?: string;
+  }>;
+  leaveMatch: (matchId: string) => Promise<{
+    ok: boolean;
+    outcome?: "left_match" | "left_waitlist";
+    error?: string;
+  }>;
   adminAddPlayerToMatch: (
     matchId: string,
     playerId: string,
-    team: "A" | "B"
-  ) => { ok: boolean; error?: string };
-  adminRemovePlayerFromMatch: (matchId: string, playerId: string) => void;
+    team?: "A" | "B"
+  ) => Promise<{
+    ok: boolean;
+    action?: "joined" | "switched" | "waitlisted" | "already_joined";
+    queuePosition?: number;
+    error?: string;
+  }>;
+  adminRemovePlayerFromMatch: (
+    matchId: string,
+    playerId: string
+  ) => Promise<{ ok: boolean; promotedCount?: number; error?: string }>;
   autoBalanceMatchTeams: (matchId: string) => { ok: boolean; error?: string };
   swapMatchPlayerTeam: (matchId: string, playerId: string) => void;
   updateMatchScoreAndGoals: (
@@ -178,6 +198,9 @@ interface FutStoreContextValue {
   // Derived helpers
   getPlayerById: (id: string | null | undefined) => Player | undefined;
   getMatchPlayers: (matchId: string) => (MatchPlayer & { player: Player })[];
+  getMatchWaitlist: (
+    matchId: string
+  ) => (MatchWaitlistEntry & { player: Player; position: number })[];
   getMatchVotes: (matchId: string) => MatchVote[];
   getPlayerCareerStats: (playerId: string) => PlayerCareerStats;
   getPlayerBonusBreakdown: (playerId: string) => PerformanceBonusBreakdown;
@@ -268,6 +291,7 @@ const DEFAULT_STATE: PersistedState = {
   players: [],
   matches: [],
   matchPlayers: [],
+  matchWaitlist: [],
   votes: [],
   ratings: [],
   ratingHistory: [],
@@ -290,6 +314,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
           players: json.data.players ?? [],
           matches: json.data.matches ?? [],
           matchPlayers: json.data.matchPlayers ?? [],
+          matchWaitlist: json.data.matchWaitlist ?? [],
           votes: json.data.votes ?? [],
           ratings: [],
           ratingHistory: json.data.ratingHistory ?? [],
@@ -333,6 +358,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
                 players: parsed.players ?? [],
                 matches: parsed.matches ?? [],
                 matchPlayers: parsed.matchPlayers ?? [],
+                matchWaitlist: parsed.matchWaitlist ?? [],
                 votes: parsed.votes ?? [],
                 ratings: parsed.ratings ?? [],
                 ratingHistory: parsed.ratingHistory ?? [],
@@ -730,6 +756,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         players: prev.players.filter((p) => p.id !== playerId),
         matchPlayers: prev.matchPlayers.filter((mp) => mp.player_id !== playerId),
+        matchWaitlist: prev.matchWaitlist.filter((wl) => wl.player_id !== playerId),
         votes: prev.votes.filter((v) => v.mvp_vote_player_id !== playerId),
         ratings: prev.ratings.filter(
           (r) =>
@@ -837,9 +864,11 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
             : m
         ),
       }));
-      void dbPost("updateMatchDetails", { matchId, ...input });
+      void dbPost("updateMatchDetails", { matchId, ...input }).then(() => {
+        void refreshFromServer();
+      });
     },
-    []
+    [refreshFromServer]
   );
 
   const deleteMatch = useCallback((matchId: string) => {
@@ -847,6 +876,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       matches: prev.matches.filter((m) => m.id !== matchId),
       matchPlayers: prev.matchPlayers.filter((mp) => mp.match_id !== matchId),
+      matchWaitlist: prev.matchWaitlist.filter((wl) => wl.match_id !== matchId),
       votes: prev.votes.filter((v) => v.match_id !== matchId),
       ratings: prev.ratings.filter((r) => r.match_id !== matchId),
       ratingHistory: prev.ratingHistory.filter((h) => h.match_id !== matchId),
@@ -855,11 +885,11 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const joinOrSwitchTeam = useCallback(
-    (matchId: string, team: "A" | "B") => {
+    async (matchId: string, team?: "A" | "B") => {
       if (!currentPlayerId) {
         return {
           ok: false,
-          error: "Inicia sesión o regístrate para apuntarte a un equipo.",
+          error: "Inicia sesión o regístrate para apuntarte.",
         };
       }
       const match = state.matches.find((m) => m.id === matchId);
@@ -873,55 +903,145 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      const roster = state.matchPlayers.filter((mp) => mp.match_id === matchId);
-      const existing = roster.find((mp) => mp.player_id === currentPlayerId);
+      const serverRes = await dbPost("joinMatchAtomic", {
+        matchId,
+        playerId: currentPlayerId,
+        team: team ?? null,
+        isAdmin: false,
+      });
 
-      if (existing) {
-        if (existing.team === team) {
+      // Local-only fallback when Supabase is not configured
+      if (serverRes.configured === false) {
+        const roster = state.matchPlayers.filter((mp) => mp.match_id === matchId);
+        const existing = roster.find((mp) => mp.player_id === currentPlayerId);
+        if (existing) {
+          const nextTeam = team ?? existing.team;
+          setState((prev) => ({
+            ...prev,
+            matchPlayers: prev.matchPlayers.map((mp) =>
+              mp.id === existing.id ? { ...mp, team: nextTeam } : mp
+            ),
+          }));
           return { ok: true, action: "switched" as const };
         }
+        const maxPlayers = match.max_players ?? 14;
+        if (roster.length < maxPlayers) {
+          const entry: MatchPlayer = {
+            id: generateId(),
+            match_id: matchId,
+            player_id: currentPlayerId,
+            team: team ?? "A",
+            goals: 0,
+            assists: 0,
+            joined_at: new Date().toISOString(),
+          };
+          setState((prev) => ({
+            ...prev,
+            matchWaitlist: prev.matchWaitlist.filter(
+              (w) => !(w.match_id === matchId && w.player_id === currentPlayerId)
+            ),
+            matchPlayers: [...prev.matchPlayers, entry],
+          }));
+          return { ok: true, action: "joined" as const };
+        }
+        const existingWl = state.matchWaitlist.find(
+          (w) => w.match_id === matchId && w.player_id === currentPlayerId
+        );
+        if (existingWl) {
+          const pos =
+            state.matchWaitlist
+              .filter((w) => w.match_id === matchId)
+              .findIndex((w) => w.id === existingWl.id) + 1;
+          return {
+            ok: true,
+            action: "waitlisted" as const,
+            queuePosition: Math.max(1, pos),
+          };
+        }
+        const wlEntry: MatchWaitlistEntry = {
+          id: generateId(),
+          match_id: matchId,
+          player_id: currentPlayerId,
+          joined_at: new Date().toISOString(),
+          seq: Date.now(),
+        };
+        const nextPos =
+          state.matchWaitlist.filter((w) => w.match_id === matchId).length + 1;
         setState((prev) => ({
           ...prev,
-          matchPlayers: prev.matchPlayers.map((mp) =>
-            mp.match_id === matchId && mp.player_id === currentPlayerId
-              ? { ...mp, team }
-              : mp
-          ),
+          matchWaitlist: [...prev.matchWaitlist, wlEntry],
         }));
-        void dbPost("upsertMatchPlayer", {
-          matchPlayer: { ...existing, team },
-        });
-        return { ok: true, action: "switched" as const };
-      }
-
-      const maxPlayers = match.max_players ?? 14;
-      if (roster.length >= maxPlayers) {
         return {
-          ok: false,
-          error: `CUPO CUBIERTO: ya hay ${maxPlayers} jugadores apuntados.`,
+          ok: true,
+          action: "waitlisted" as const,
+          queuePosition: nextPos,
         };
       }
 
-      const entry: MatchPlayer = {
-        id: generateId(),
-        match_id: matchId,
-        player_id: currentPlayerId,
-        team,
-        goals: 0,
-        assists: 0,
-      };
-      setState((prev) => ({
-        ...prev,
-        matchPlayers: [...prev.matchPlayers, entry],
-      }));
-      void dbPost("upsertMatchPlayer", { matchPlayer: entry });
-      return { ok: true, action: "joined" as const };
+      if (!serverRes.ok) {
+        void refreshFromServer();
+        return {
+          ok: false,
+          error: serverRes.error ?? "No se pudo completar la inscripción.",
+        };
+      }
+
+      const outcome = String(serverRes.outcome || "joined") as
+        | "joined"
+        | "switched"
+        | "waitlisted"
+        | "already_joined";
+
+      if (outcome === "waitlisted") {
+        const wl = serverRes.waitlist_entry as MatchWaitlistEntry | undefined;
+        const pos = Number(serverRes.queue_position ?? 1);
+        if (wl) {
+          setState((prev) => ({
+            ...prev,
+            matchWaitlist: prev.matchWaitlist.some((w) => w.id === wl.id)
+              ? prev.matchWaitlist
+              : [...prev.matchWaitlist, wl],
+          }));
+        }
+        void refreshFromServer();
+        return { ok: true, action: "waitlisted" as const, queuePosition: pos };
+      }
+
+      const mp = serverRes.match_player as MatchPlayer | undefined;
+      if (mp) {
+        setState((prev) => {
+          const exists = prev.matchPlayers.some(
+            (x) => x.match_id === matchId && x.player_id === currentPlayerId
+          );
+          return {
+            ...prev,
+            matchWaitlist: prev.matchWaitlist.filter(
+              (w) => !(w.match_id === matchId && w.player_id === currentPlayerId)
+            ),
+            matchPlayers: exists
+              ? prev.matchPlayers.map((x) =>
+                  x.match_id === matchId && x.player_id === currentPlayerId
+                    ? mp
+                    : x
+                )
+              : [...prev.matchPlayers, mp],
+          };
+        });
+      }
+      void refreshFromServer();
+      return { ok: true, action: outcome };
     },
-    [currentPlayerId, state.matches, state.matchPlayers]
+    [
+      currentPlayerId,
+      state.matches,
+      state.matchPlayers,
+      state.matchWaitlist,
+      refreshFromServer,
+    ]
   );
 
   const leaveMatch = useCallback(
-    (matchId: string) => {
+    async (matchId: string) => {
       if (!currentPlayerId) {
         return { ok: false, error: "Debes iniciar sesión primero." };
       }
@@ -935,63 +1055,193 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
           error: "La convocatoria se cerró al alcanzar la hora del partido.",
         };
       }
-      setState((prev) => ({
-        ...prev,
-        matchPlayers: prev.matchPlayers.filter(
-          (mp) => !(mp.match_id === matchId && mp.player_id === currentPlayerId)
-        ),
-      }));
-      void dbPost("removeMatchPlayer", { matchId, playerId: currentPlayerId });
-      return { ok: true };
-    },
-    [currentPlayerId, state.matches]
-  );
 
-  const adminAddPlayerToMatch = useCallback(
-    (matchId: string, playerId: string, team: "A" | "B") => {
-      const roster = state.matchPlayers.filter((mp) => mp.match_id === matchId);
-      const exists = roster.some((mp) => mp.player_id === playerId);
-      if (exists) {
-        return { ok: false, error: "Ese jugador ya está en este partido." };
+      const serverRes = await dbPost("leaveMatchAtomic", {
+        matchId,
+        playerId: currentPlayerId,
+        isAdmin: false,
+      });
+
+      if (serverRes.configured === false) {
+        const wasInWl = state.matchWaitlist.some(
+          (w) => w.match_id === matchId && w.player_id === currentPlayerId
+        );
+        if (wasInWl) {
+          setState((prev) => ({
+            ...prev,
+            matchWaitlist: prev.matchWaitlist.filter(
+              (w) => !(w.match_id === matchId && w.player_id === currentPlayerId)
+            ),
+          }));
+          return { ok: true, outcome: "left_waitlist" as const };
+        }
+        setState((prev) => {
+          const removed = prev.matchPlayers.find(
+            (mp) => mp.match_id === matchId && mp.player_id === currentPlayerId
+          );
+          const remainingMp = prev.matchPlayers.filter(
+            (mp) => !(mp.match_id === matchId && mp.player_id === currentPlayerId)
+          );
+          const nextInLine = prev.matchWaitlist
+            .filter((w) => w.match_id === matchId)
+            .sort(
+              (a, b) =>
+                new Date(a.joined_at).getTime() - new Date(b.joined_at).getTime()
+            )[0];
+          if (removed && nextInLine) {
+            const promotedMp: MatchPlayer = {
+              id: generateId(),
+              match_id: matchId,
+              player_id: nextInLine.player_id,
+              team: removed.team,
+              goals: 0,
+              assists: 0,
+              joined_at: new Date().toISOString(),
+            };
+            return {
+              ...prev,
+              matchPlayers: [...remainingMp, promotedMp],
+              matchWaitlist: prev.matchWaitlist.filter(
+                (w) => w.id !== nextInLine.id
+              ),
+            };
+          }
+          return { ...prev, matchPlayers: remainingMp };
+        });
+        return { ok: true, outcome: "left_match" as const };
       }
-      const match = state.matches.find((m) => m.id === matchId);
-      const maxPlayers = match?.max_players ?? 14;
-      if (roster.length >= maxPlayers) {
+
+      if (!serverRes.ok) {
+        void refreshFromServer();
         return {
           ok: false,
-          error: `CUPO CUBIERTO: ya hay ${maxPlayers} jugadores apuntados.`,
+          error: serverRes.error ?? "No se pudo tramitar la baja.",
         };
       }
 
-      const entry: MatchPlayer = {
-        id: generateId(),
-        match_id: matchId,
-        player_id: playerId,
-        team,
-        goals: 0,
-        assists: 0,
-      };
-      setState((prev) => ({
-        ...prev,
-        matchPlayers: [...prev.matchPlayers, entry],
-      }));
-      void dbPost("upsertMatchPlayer", { matchPlayer: entry });
-      return { ok: true };
+      await refreshFromServer();
+      const outcome =
+        serverRes.outcome === "left_waitlist"
+          ? ("left_waitlist" as const)
+          : ("left_match" as const);
+      return { ok: true, outcome };
     },
-    [state.matchPlayers, state.matches]
+    [
+      currentPlayerId,
+      state.matches,
+      state.matchWaitlist,
+      refreshFromServer,
+    ]
+  );
+
+  const adminAddPlayerToMatch = useCallback(
+    async (matchId: string, playerId: string, team?: "A" | "B") => {
+      const serverRes = await dbPost("joinMatchAtomic", {
+        matchId,
+        playerId,
+        team: team ?? null,
+        isAdmin: true,
+      });
+
+      if (serverRes.configured === false) {
+        const roster = state.matchPlayers.filter((mp) => mp.match_id === matchId);
+        if (roster.some((mp) => mp.player_id === playerId)) {
+          return { ok: false, error: "Ese jugador ya está en este partido." };
+        }
+        const match = state.matches.find((m) => m.id === matchId);
+        const maxPlayers = match?.max_players ?? 14;
+        if (roster.length >= maxPlayers) {
+          const wlEntry: MatchWaitlistEntry = {
+            id: generateId(),
+            match_id: matchId,
+            player_id: playerId,
+            joined_at: new Date().toISOString(),
+            seq: Date.now(),
+          };
+          const pos =
+            state.matchWaitlist.filter((w) => w.match_id === matchId).length + 1;
+          setState((prev) => ({
+            ...prev,
+            matchWaitlist: [...prev.matchWaitlist, wlEntry],
+          }));
+          return { ok: true, action: "waitlisted" as const, queuePosition: pos };
+        }
+        const entry: MatchPlayer = {
+          id: generateId(),
+          match_id: matchId,
+          player_id: playerId,
+          team: team ?? "A",
+          goals: 0,
+          assists: 0,
+          joined_at: new Date().toISOString(),
+        };
+        setState((prev) => ({
+          ...prev,
+          matchPlayers: [...prev.matchPlayers, entry],
+        }));
+        return { ok: true, action: "joined" as const };
+      }
+
+      if (!serverRes.ok) {
+        return {
+          ok: false,
+          error: serverRes.error ?? "No se pudo añadir el jugador.",
+        };
+      }
+
+      await refreshFromServer();
+      const outcome = String(serverRes.outcome || "joined") as
+        | "joined"
+        | "switched"
+        | "waitlisted"
+        | "already_joined";
+      return {
+        ok: true,
+        action: outcome,
+        queuePosition:
+          outcome === "waitlisted"
+            ? Number(serverRes.queue_position ?? 1)
+            : undefined,
+      };
+    },
+    [state.matchPlayers, state.matches, state.matchWaitlist, refreshFromServer]
   );
 
   const adminRemovePlayerFromMatch = useCallback(
-    (matchId: string, playerId: string) => {
-      setState((prev) => ({
-        ...prev,
-        matchPlayers: prev.matchPlayers.filter(
-          (mp) => !(mp.match_id === matchId && mp.player_id === playerId)
-        ),
-      }));
-      void dbPost("removeMatchPlayer", { matchId, playerId });
+    async (matchId: string, playerId: string) => {
+      const serverRes = await dbPost("leaveMatchAtomic", {
+        matchId,
+        playerId,
+        isAdmin: true,
+      });
+
+      if (serverRes.configured === false) {
+        setState((prev) => ({
+          ...prev,
+          matchPlayers: prev.matchPlayers.filter(
+            (mp) => !(mp.match_id === matchId && mp.player_id === playerId)
+          ),
+          matchWaitlist: prev.matchWaitlist.filter(
+            (wl) => !(wl.match_id === matchId && wl.player_id === playerId)
+          ),
+        }));
+        return { ok: true, promotedCount: 0 };
+      }
+
+      if (!serverRes.ok) {
+        return {
+          ok: false,
+          error: serverRes.error ?? "No se pudo quitar al jugador.",
+        };
+      }
+
+      await refreshFromServer();
+      const promotedCount = Array.isArray(serverRes.promoted)
+        ? serverRes.promoted.length
+        : 0;
+      return { ok: true, promotedCount };
     },
-    []
+    [refreshFromServer]
   );
 
   const autoBalanceMatchTeams = useCallback(
@@ -1383,6 +1633,31 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
     [state.matchPlayers, enrichedPlayers]
   );
 
+  const getMatchWaitlist = useCallback(
+    (matchId: string) => {
+      return state.matchWaitlist
+        .filter((wl) => wl.match_id === matchId)
+        .sort((a, b) => {
+          const tDiff =
+            new Date(a.joined_at).getTime() - new Date(b.joined_at).getTime();
+          if (tDiff !== 0) return tDiff;
+          return (a.seq ?? 0) - (b.seq ?? 0);
+        })
+        .map((wl) => {
+          const player = enrichedPlayers.find((p) => p.id === wl.player_id);
+          return player ? { ...wl, player } : null;
+        })
+        .filter(
+          (x): x is MatchWaitlistEntry & { player: Player } => x !== null
+        )
+        .map((entry, idx) => ({
+          ...entry,
+          position: idx + 1,
+        }));
+    },
+    [state.matchWaitlist, enrichedPlayers]
+  );
+
   const getMatchVotes = useCallback(
     (matchId: string) => state.votes.filter((v) => v.match_id === matchId),
     [state.votes]
@@ -1410,6 +1685,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       players: enrichedPlayers,
       matches: state.matches,
       matchPlayers: state.matchPlayers,
+      matchWaitlist: state.matchWaitlist,
       votes: state.votes,
       ratings: state.ratings,
       ratingHistory: state.ratingHistory,
@@ -1444,6 +1720,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       addSubscriber,
       getPlayerById,
       getMatchPlayers,
+      getMatchWaitlist,
       getMatchVotes,
       getPlayerCareerStats,
       getPlayerBonusBreakdown,
@@ -1482,6 +1759,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       addSubscriber,
       getPlayerById,
       getMatchPlayers,
+      getMatchWaitlist,
       getMatchVotes,
       getPlayerCareerStats,
       getPlayerBonusBreakdown,
