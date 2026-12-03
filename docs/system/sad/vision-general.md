@@ -63,11 +63,12 @@ flowchart TB
 ## Roles del sistema
 - **Visitante anónimo:** consulta convocatorias abiertas, álbum de cartas y rankings/historial.
 - **Jugador registrado:** gestiona su perfil y foto, se apunta por estricto orden de llegada a cualquier equipo (hasta alcanzar el cupo global `max_players`; a partir de ahí entra automáticamente en `match_waitlist` con timestamp de servidor `HH:mm:ss` y autopromoción + email si queda vacante), cambia de equipo o se desapunta antes del inicio, y emite voto MVP (sin autovoto) durante la ventana de 7 días tras el inicio del partido.
-- **Administrador:** crea/edita/elimina jugadores y cartas (medias 1–99 y rarezas especiales), gestiona partidos, autobalancea equipos, registra goles/asistencias y cierra partidos aplicando la progresión de forma y MVP/TOTW.
+- **Administrador:** crea/edita/elimina jugadores y cartas (medias 1–99 y rarezas especiales), crea convocatorias abiertas o partidos ya jugados (con votaciones abiertas), gestiona equipos y sustituciones 1x1 (`Titular ↔ Reserva` respetando siempre `max_players`) en cualquier fase desde móvil, registra goles/asistencias y es el único que cierra manualmente los partidos para archivarlos en Rankings.
 
 ## Decisiones y deuda técnica conocida
 - **Progresión y estado de forma:** documentado en [`ADR-001`](../../decisions/ADR-001-progresion-y-bonus-rendimiento.md).
 - **Orden de llegada, control de concurrencia (`FOR UPDATE`) y lista de espera:** documentado en [`ADR-002`](../../decisions/ADR-002-orden-llegada-y-lista-espera.md).
+- **Flujo "Partido Jugado" sin cierre automático, sustitución 1x1 de reservas y diseño Mobile-First:** documentado en [`ADR-003`](../../decisions/ADR-003-partido-jugado-sustitucion-y-mobile-first.md).
 - **Deuda técnica de seguridad (aparcada — Bloque 2):**
   1. `POST /api/db` y `POST /api/notifications/send` operan sin autenticación de servidor; las credenciales admin actuales viven en cliente (`src/lib/store.tsx`).
   2. `players.password` se almacena en texto plano y la policy `Public read players` (`FOR SELECT USING (true)`) expone las columnas de `players` vía `anon` key.

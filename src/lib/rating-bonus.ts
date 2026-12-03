@@ -4,6 +4,7 @@ import {
   type Match,
   type MatchPlayer,
 } from "@/types/fut";
+import { isMatchPlayed } from "./match-phase";
 
 export const BONUS_CONFIG = {
   formWindowMatches: 5,
@@ -57,9 +58,7 @@ export function computePlayerPerformanceBonus(
     .filter((mp) => {
       if (mp.player_id !== playerId) return false;
       const m = matchById.get(mp.match_id);
-      return Boolean(
-        m && (m.status === "finished" || m.status === "voting_open")
-      );
+      return Boolean(m && isMatchPlayed(m));
     })
     .sort((a, b) => {
       const ma = matchById.get(a.match_id)!;

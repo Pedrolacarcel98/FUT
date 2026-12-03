@@ -56,7 +56,7 @@ export default function AdminLoginPage() {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="Usuario administrador"
-              className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
             />
           </div>
 
@@ -71,7 +71,7 @@ export default function AdminLoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Contraseña"
-              className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
             />
           </div>
 

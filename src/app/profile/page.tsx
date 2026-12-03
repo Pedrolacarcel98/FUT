@@ -283,7 +283,7 @@ export default function ProfilePage() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                  className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white focus:border-amber-500 focus:outline-none"
                 />
               </div>
               <div className="space-y-1.5">
@@ -295,7 +295,7 @@ export default function ProfilePage() {
                   required
                   value={nickname}
                   onChange={(e) => setNickname(e.target.value)}
-                  className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white uppercase focus:border-amber-500 focus:outline-none"
+                  className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white uppercase focus:border-amber-500 focus:outline-none"
                 />
               </div>
             </div>

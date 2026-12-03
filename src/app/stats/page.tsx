@@ -236,14 +236,14 @@ export default function StatsPage() {
                 </div>
 
                 {/* Scoreline */}
-                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-                  <div className="text-right">
-                    <div className="font-fut text-xl font-extrabold uppercase text-white">
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
+                  <div className="text-right min-w-0">
+                    <div className="font-fut text-lg sm:text-xl font-extrabold uppercase text-white break-words leading-tight">
                       {match.team_a_name}
                     </div>
                     <div className="mt-1 space-y-0.5 text-xs text-gray-400">
                       {scorersA.map((s) => (
-                        <div key={s.id}>
+                        <div key={s.id} className="truncate">
                           {s.player.nickname} ⚽{" "}
                           {s.goals > 1 ? `x${s.goals}` : ""}
                         </div>
@@ -251,17 +251,17 @@ export default function StatsPage() {
                     </div>
                   </div>
 
-                  <div className="rounded-2xl bg-[#090D16] border border-[#1F2937] px-4 py-2 font-fut text-3xl font-extrabold text-amber-400">
+                  <div className="rounded-2xl bg-[#090D16] border border-[#1F2937] px-3 sm:px-4 py-1.5 sm:py-2 font-fut text-2xl sm:text-3xl font-extrabold text-amber-400 whitespace-nowrap shrink-0">
                     {match.score_a} - {match.score_b}
                   </div>
 
-                  <div className="text-left">
-                    <div className="font-fut text-xl font-extrabold uppercase text-white">
+                  <div className="text-left min-w-0">
+                    <div className="font-fut text-lg sm:text-xl font-extrabold uppercase text-white break-words leading-tight">
                       {match.team_b_name}
                     </div>
                     <div className="mt-1 space-y-0.5 text-xs text-gray-400">
                       {scorersB.map((s) => (
-                        <div key={s.id}>
+                        <div key={s.id} className="truncate">
                           ⚽ {s.goals > 1 ? `x${s.goals} ` : ""}
                           {s.player.nickname}
                         </div>

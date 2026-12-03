@@ -217,7 +217,7 @@ export default function AuthPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="tu.correo@gmail.com"
-              className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
             />
           </div>
 
@@ -232,7 +232,7 @@ export default function AuthPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Mínimo 4 caracteres"
-              className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
             />
           </div>
 
@@ -249,7 +249,7 @@ export default function AuthPage() {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Ej. Mario López"
-                    className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                    className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white focus:border-amber-500 focus:outline-none"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -262,7 +262,7 @@ export default function AuthPage() {
                     value={nickname}
                     onChange={(e) => setNickname(e.target.value)}
                     placeholder="Ej. EL BÚFALO"
-                    className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white uppercase focus:border-amber-500 focus:outline-none"
+                    className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white uppercase focus:border-amber-500 focus:outline-none"
                   />
                 </div>
               </div>

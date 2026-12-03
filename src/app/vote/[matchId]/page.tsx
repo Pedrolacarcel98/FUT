@@ -26,6 +26,7 @@ export default function MatchVoteDetailPage() {
   const params = useParams<{ matchId: string }>();
   const {
     matches,
+    isAdmin,
     currentPlayer,
     getMatchPlayers,
     getMatchVotes,
@@ -115,58 +116,64 @@ export default function MatchVoteDetailPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div>
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-2">
         <Link
           href="/vote"
           className="inline-flex items-center gap-1 text-xs font-semibold text-gray-400 hover:text-amber-400"
         >
           <ArrowLeft size={14} /> Volver a Votaciones
         </Link>
+        {isAdmin && (
+          <Link
+            href={`/admin/matches/${match.id}`}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/25 transition"
+          >
+            Gestionar Partido
+          </Link>
+        )}
       </div>
 
       {/* Match Scoreboard Header */}
-      <div className="rounded-3xl border border-[#1F2937] bg-gradient-to-b from-[#111827] to-[#0c1220] p-5 sm:p-6 text-center space-y-3">
+      <div className="rounded-3xl border border-[#1F2937] bg-gradient-to-b from-[#111827] to-[#0c1220] p-4 sm:p-6 text-center space-y-3">
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <div className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider border bg-[#090D16] border-[#1F2937]">
+          <div className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] sm:text-xs font-bold uppercase tracking-wider border bg-[#090D16] border-[#1F2937]">
             {isVotingOpen ? (
               <>
-                <Clock size={12} className="text-emerald-400" />
+                <Clock size={12} className="text-emerald-400 shrink-0" />
                 <span className="text-emerald-400">
-                  Votación MVP Abierta · {remaining}
+                  Partido Jugado · Votación MVP Abierta
                 </span>
               </>
             ) : (
               <>
-                <Lock size={12} className="text-gray-400" />
+                <Lock size={12} className="text-gray-400 shrink-0" />
                 <span className="text-gray-400">
                   {phase === "finished"
-                    ? "Votación Cerrada"
-                    : phase === "voting_expired"
-                    ? "Plazo de 7 días expirado"
+                    ? "Partido Finalizado · Votación Cerrada"
                     : "Se abrirá a la hora del partido"}
                 </span>
               </>
             )}
           </div>
           {canVote && (
-            <span className="rounded-full bg-red-500/15 border border-red-500/40 px-3 py-1 text-xs font-bold text-red-400">
-              Pendiente de votación
+            <span className="rounded-full bg-red-500/15 border border-red-500/40 px-3 py-1 text-[11px] font-bold text-red-400">
+              Pendiente de tu voto
             </span>
           )}
         </div>
 
-        <div className="flex items-center justify-center gap-4 sm:gap-8">
-          <div className="text-right flex-1">
-            <div className="font-fut text-xl sm:text-2xl font-extrabold uppercase text-white">
+        <div className="flex items-center justify-center gap-2.5 sm:gap-6">
+          <div className="text-right flex-1 min-w-0">
+            <div className="font-fut text-lg sm:text-2xl font-extrabold uppercase text-white break-words leading-tight">
               {match.team_a_name}
             </div>
           </div>
-          <div className="rounded-2xl bg-[#090D16] border border-amber-500/30 px-5 py-2 font-fut text-4xl font-extrabold text-amber-400">
+          <div className="rounded-2xl bg-[#090D16] border border-amber-500/30 px-3.5 sm:px-5 py-1.5 sm:py-2 font-fut text-3xl sm:text-4xl font-extrabold text-amber-400 whitespace-nowrap shrink-0">
             {match.score_a} - {match.score_b}
           </div>
-          <div className="text-left flex-1">
-            <div className="font-fut text-xl sm:text-2xl font-extrabold uppercase text-white">
+          <div className="text-left flex-1 min-w-0">
+            <div className="font-fut text-lg sm:text-2xl font-extrabold uppercase text-white break-words leading-tight">
               {match.team_b_name}
             </div>
           </div>
@@ -241,7 +248,7 @@ export default function MatchVoteDetailPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 justify-items-center">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-4 justify-items-center">
             {participants.map(({ player, team, goals }) => {
               const isSelf = currentPlayer?.id === player.id;
               const isSelected = selectedMvp === player.id;
@@ -252,7 +259,7 @@ export default function MatchVoteDetailPage() {
                   onClick={() => {
                     if (!isSelf) setSelectedMvp(player.id);
                   }}
-                  className={`relative flex flex-col items-center gap-2 rounded-3xl p-2.5 transition w-full max-w-[190px] ${
+                  className={`relative flex flex-col items-center gap-1.5 rounded-2xl sm:rounded-3xl p-1.5 sm:p-2.5 transition w-full max-w-[180px] ${
                     isSelf
                       ? "opacity-50 cursor-not-allowed bg-[#111827]/40"
                       : isSelected

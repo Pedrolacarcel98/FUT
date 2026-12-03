@@ -47,10 +47,7 @@ export default function VotesHubPage() {
   const recentClosedMatches = useMemo(() => {
     if (now === null) return [];
     return matches
-      .filter((m) => {
-        const phase = getEffectiveMatchPhase(m, now);
-        return phase === "finished" || phase === "voting_expired";
-      })
+      .filter((m) => getEffectiveMatchPhase(m, now) === "finished")
       .sort(
         (a, b) =>
           new Date(b.match_date).getTime() - new Date(a.match_date).getTime()
@@ -68,8 +65,8 @@ export default function VotesHubPage() {
           Votaciones MVP
         </h1>
         <p className="text-xs sm:text-sm text-gray-400 mt-1">
-          Las votaciones se abren automáticamente a la hora del partido y
-          permanecen activas durante 7 días.
+          Las votaciones se abren al comenzar el partido y permanecen activas
+          hasta que el Administrador cierra el acta del encuentro.
         </p>
       </div>
 
@@ -125,11 +122,11 @@ export default function VotesHubPage() {
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-fut text-2xl sm:text-3xl font-extrabold uppercase text-white">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-fut text-2xl sm:text-3xl font-extrabold uppercase text-white leading-tight break-words">
                         {match.team_a_name}{" "}
-                        <span className="text-amber-400">
+                        <span className="text-amber-400 whitespace-nowrap">
                           {match.score_a} - {match.score_b}
                         </span>{" "}
                         {match.team_b_name}
@@ -145,14 +142,14 @@ export default function VotesHubPage() {
                             }
                           )}
                         </span>
-                        <span className="flex items-center gap-1">
-                          <MapPin size={12} className="text-emerald-400" />
-                          {match.location}
+                        <span className="flex items-center gap-1 truncate">
+                          <MapPin size={12} className="text-emerald-400 shrink-0" />
+                          <span className="truncate">{match.location}</span>
                         </span>
                       </div>
                     </div>
 
-                    <div className="inline-flex items-center gap-1.5 rounded-2xl bg-emerald-500 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 shrink-0">
+                    <div className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 shrink-0">
                       <Vote size={15} />
                       {hasVoted ? "Ver resultados" : "Votar MVP"}
                       <ChevronRight size={15} />

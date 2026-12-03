@@ -58,7 +58,7 @@ export default function PlayersPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Buscar por nombre, mote o pos..."
-            className="w-full rounded-2xl border border-[#1F2937] bg-[#111827] pl-10 pr-4 py-2.5 text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+            className="w-full rounded-2xl border border-[#1F2937] bg-[#111827] pl-10 pr-4 py-2.5 text-base sm:text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
           />
         </div>
       </div>

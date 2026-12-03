@@ -174,7 +174,7 @@ export interface FutCardProps {
 
 const SIZE_CONFIG = {
   xs: { width: 112, scale: 0.43 },
-  sm: { width: 164, scale: 0.63 },
+  sm: { width: 146, scale: 0.5615 },
   md: { width: 214, scale: 0.823 },
   lg: { width: 260, scale: 1 },
 };

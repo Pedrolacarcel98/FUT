@@ -33,7 +33,7 @@ import {
   resolveEffectiveCardTier,
   type PerformanceBonusBreakdown,
 } from "./rating-bonus";
-import { getEffectiveMatchPhase } from "./match-phase";
+import { getEffectiveMatchPhase, isMatchPlayed } from "./match-phase";
 import { isValidEmail } from "./validation";
 import { balanceTeams } from "./team-balancer";
 
@@ -107,6 +107,7 @@ interface FutStoreContextValue {
   createMatch: (input: {
     match_date: string;
     location: string;
+    status?: "scheduled" | "voting_open";
     team_a_name: string;
     team_b_name: string;
     team_a_color?: TeamColorId;
@@ -156,6 +157,13 @@ interface FutStoreContextValue {
     matchId: string,
     playerId: string
   ) => Promise<{ ok: boolean; promotedCount?: number; error?: string }>;
+  adminReplaceMatchPlayer: (
+    matchId: string,
+    outPlayerId: string,
+    inPlayerId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  reopenMatch: (matchId: string) => Promise<{ ok: boolean; error?: string }>;
+  clearMatchVotes: (matchId: string) => Promise<{ ok: boolean; error?: string }>;
   autoBalanceMatchTeams: (matchId: string) => { ok: boolean; error?: string };
   swapMatchPlayerTeam: (matchId: string, playerId: string) => void;
   updateMatchScoreAndGoals: (
@@ -244,9 +252,7 @@ function calculateCareerStats(
   matchPlayers: MatchPlayer[]
 ): PlayerCareerStats {
   const completedMatchIds = new Set(
-    matches
-      .filter((m) => m.status === "finished" || m.status === "voting_open")
-      .map((m) => m.id)
+    matches.filter((m) => isMatchPlayed(m)).map((m) => m.id)
   );
 
   const appearances = matchPlayers.filter(
@@ -775,6 +781,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
     (input: {
       match_date: string;
       location: string;
+      status?: "scheduled" | "voting_open";
       team_a_name: string;
       team_b_name: string;
       team_a_color?: TeamColorId;
@@ -787,7 +794,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         id: generateId(),
         match_date: input.match_date,
         location: input.location,
-        status: "scheduled",
+        status: input.status ?? "scheduled",
         max_players: input.max_players ?? 14,
         team_a_name: input.team_a_name || "Equipo Claro",
         team_b_name: input.team_b_name || "Equipo Oscuro",
@@ -1244,6 +1251,98 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
     [refreshFromServer]
   );
 
+  const adminReplaceMatchPlayer = useCallback(
+    async (matchId: string, outPlayerId: string, inPlayerId: string) => {
+      if (outPlayerId === inPlayerId) {
+        return { ok: false, error: "Selecciona un jugador distinto." };
+      }
+      const serverRes = await dbPost("replaceMatchPlayer", {
+        matchId,
+        outPlayerId,
+        inPlayerId,
+      });
+
+      if (serverRes.configured === false) {
+        setState((prev) => {
+          const outMp = prev.matchPlayers.find(
+            (mp) => mp.match_id === matchId && mp.player_id === outPlayerId
+          );
+          if (!outMp) return prev;
+          const nextMps = prev.matchPlayers.map((mp) =>
+            mp.id === outMp.id
+              ? {
+                  ...mp,
+                  player_id: inPlayerId,
+                  goals: 0,
+                  assists: 0,
+                  joined_at: new Date().toISOString(),
+                }
+              : mp
+          );
+          return {
+            ...prev,
+            matchPlayers: nextMps,
+            matchWaitlist: prev.matchWaitlist.filter(
+              (w) => !(w.match_id === matchId && w.player_id === inPlayerId)
+            ),
+          };
+        });
+        return { ok: true };
+      }
+
+      if (!serverRes.ok) {
+        return {
+          ok: false,
+          error:
+            serverRes.error ??
+            "No se pudo sustituir al jugador. Revisa el cupo o la conexión.",
+        };
+      }
+
+      await refreshFromServer();
+      return { ok: true };
+    },
+    [refreshFromServer]
+  );
+
+  const reopenMatch = useCallback(
+    async (matchId: string) => {
+      const serverRes = await dbPost("reopenMatch", { matchId });
+      if (!serverRes.ok && serverRes.configured !== false) {
+        return {
+          ok: false,
+          error: serverRes.error ?? "No se pudo reabrir el partido.",
+        };
+      }
+      setState((prev) => ({
+        ...prev,
+        matches: prev.matches.map((m) =>
+          m.id === matchId ? { ...m, status: "voting_open" } : m
+        ),
+      }));
+      return { ok: true };
+    },
+    []
+  );
+
+  const clearMatchVotes = useCallback(async (matchId: string) => {
+    const serverRes = await dbPost("clearMatchVotes", { matchId });
+    if (!serverRes.ok && serverRes.configured !== false) {
+      return {
+        ok: false,
+        error: serverRes.error ?? "No se pudieron reiniciar los votos.",
+      };
+    }
+    setState((prev) => ({
+      ...prev,
+      votes: prev.votes.filter((v) => v.match_id !== matchId),
+      matches: prev.matches.map((m) =>
+        m.id === matchId ? { ...m, mvp_player_id: null } : m
+      ),
+    }));
+    return { ok: true };
+  }, []);
+
   const autoBalanceMatchTeams = useCallback(
     (matchId: string) => {
       const rosterEntries = state.matchPlayers.filter(
@@ -1287,15 +1386,37 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       const target = state.matchPlayers.find(
         (mp) => mp.match_id === matchId && mp.player_id === playerId
       );
-      const nextTeam = target?.team === "A" ? "B" : "A";
-      setState((prev) => ({
-        ...prev,
-        matchPlayers: prev.matchPlayers.map((mp) =>
+      const nextTeam: "A" | "B" = target?.team === "A" ? "B" : "A";
+      setState((prev) => {
+        const nextMatchPlayers = prev.matchPlayers.map((mp) =>
           mp.match_id === matchId && mp.player_id === playerId
             ? { ...mp, team: nextTeam }
             : mp
-        ),
-      }));
+        );
+        const matchMps = nextMatchPlayers.filter((mp) => mp.match_id === matchId);
+        const totalGoals = matchMps.reduce((acc, r) => acc + r.goals, 0);
+        const nextMatches =
+          totalGoals > 0
+            ? prev.matches.map((m) =>
+                m.id === matchId
+                  ? {
+                      ...m,
+                      score_a: matchMps
+                        .filter((r) => r.team === "A")
+                        .reduce((acc, r) => acc + r.goals, 0),
+                      score_b: matchMps
+                        .filter((r) => r.team === "B")
+                        .reduce((acc, r) => acc + r.goals, 0),
+                    }
+                  : m
+              )
+            : prev.matches;
+        return {
+          ...prev,
+          matches: nextMatches,
+          matchPlayers: nextMatchPlayers,
+        };
+      });
       void dbPost("updateMatchTeams", {
         updates: [{ match_id: matchId, player_id: playerId, team: nextTeam }],
       });
@@ -1311,11 +1432,22 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       playerGoals: Record<string, number>,
       playerAssists?: Record<string, number>
     ) => {
+      let shouldMarkPlayed = false;
       setState((prev) => ({
         ...prev,
-        matches: prev.matches.map((m) =>
-          m.id === matchId ? { ...m, score_a: scoreA, score_b: scoreB } : m
-        ),
+        matches: prev.matches.map((m) => {
+          if (m.id !== matchId) return m;
+          const playedNow =
+            m.status === "scheduled" &&
+            Date.now() >= new Date(m.match_date).getTime();
+          if (playedNow) shouldMarkPlayed = true;
+          return {
+            ...m,
+            score_a: scoreA,
+            score_b: scoreB,
+            status: playedNow ? "voting_open" : m.status,
+          };
+        }),
         matchPlayers: prev.matchPlayers.map((mp) => {
           if (mp.match_id !== matchId) return mp;
           const nextGoals =
@@ -1329,15 +1461,24 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
           return { ...mp, goals: nextGoals, assists: nextAssists };
         }),
       }));
+      const targetMatch = state.matches.find((m) => m.id === matchId);
+      const markPlayed =
+        shouldMarkPlayed ||
+        Boolean(
+          targetMatch &&
+            targetMatch.status === "scheduled" &&
+            Date.now() >= new Date(targetMatch.match_date).getTime()
+        );
       void dbPost("updateMatchScoreAndGoals", {
         matchId,
         scoreA,
         scoreB,
         playerGoals,
         playerAssists: playerAssists ?? {},
+        markPlayed,
       });
     },
-    []
+    [state.matches]
   );
 
   const openMatchVoting = useCallback((matchId: string) => {
@@ -1708,6 +1849,9 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       leaveMatch,
       adminAddPlayerToMatch,
       adminRemovePlayerFromMatch,
+      adminReplaceMatchPlayer,
+      reopenMatch,
+      clearMatchVotes,
       autoBalanceMatchTeams,
       swapMatchPlayerTeam,
       updateMatchScoreAndGoals,
@@ -1747,6 +1891,9 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       leaveMatch,
       adminAddPlayerToMatch,
       adminRemovePlayerFromMatch,
+      adminReplaceMatchPlayer,
+      reopenMatch,
+      clearMatchVotes,
       autoBalanceMatchTeams,
       swapMatchPlayerTeam,
       updateMatchScoreAndGoals,

@@ -344,7 +344,7 @@ export default function AdminPlayersPage() {
                 </div>
 
                 <div className="truncate">
-                  <div className="font-bold text-sm text-white truncate">
+                  <div className="font-bold text-base sm:text-sm text-white truncate">
                     {p.nickname}{" "}
                     <span className="text-xs font-normal text-gray-400">
                       ({p.position})
@@ -437,7 +437,7 @@ export default function AdminPlayersPage() {
                         setForm((prev) => ({ ...prev, name: e.target.value }))
                       }
                       placeholder="Ej. Álvaro Torres"
-                      className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                      className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white focus:border-amber-500 focus:outline-none"
                     />
                   </div>
 
@@ -456,7 +456,7 @@ export default function AdminPlayersPage() {
                         }))
                       }
                       placeholder="Ej. EL TIBURÓN"
-                      className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white uppercase focus:border-amber-500 focus:outline-none"
+                      className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white uppercase focus:border-amber-500 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -499,7 +499,7 @@ export default function AdminPlayersPage() {
                           special_tier: e.target.value as SpecialCardOption,
                         }))
                       }
-                      className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                      className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white focus:border-amber-500 focus:outline-none"
                     >
                       <option value="auto">
                         Estándar — Automática ({CARD_TIER_LABELS[autoStandardTier]})

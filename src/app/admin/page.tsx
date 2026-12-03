@@ -89,17 +89,13 @@ export default function AdminDashboardPage() {
     if (phase === "voting_open") {
       return "bg-emerald-500/15 text-emerald-300 border-emerald-500/35";
     }
-    if (phase === "voting_expired") {
-      return "bg-amber-500/15 text-amber-300 border-amber-500/35";
-    }
     return "bg-gray-500/15 text-gray-300 border-gray-500/30";
   };
 
   const statusLabel = (status: "scheduled" | "voting_open" | "finished", matchDate: string) => {
     const phase = getEffectiveMatchPhase({ status, match_date: matchDate });
     if (phase === "signup_open") return "Convocatoria Abierta";
-    if (phase === "voting_open") return "Votación Abierta (7d)";
-    if (phase === "voting_expired") return "Plazo Expirado";
+    if (phase === "voting_open") return "Partido Jugado · Votación Abierta";
     return "Finalizado";
   };
 
@@ -192,7 +188,7 @@ export default function AdminDashboardPage() {
               value={testEmail}
               onChange={(e) => setTestEmail(e.target.value)}
               placeholder="Probar correo..."
-              className="flex-1 min-w-0 rounded-xl border border-[#1F2937] bg-[#090D16] px-2.5 py-1.5 text-xs text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className="flex-1 min-w-0 rounded-xl border border-[#1F2937] bg-[#090D16] px-2.5 py-1.5 text-base sm:text-xs text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
             />
             <button
               type="submit"

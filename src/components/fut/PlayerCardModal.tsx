@@ -57,6 +57,7 @@ export function PlayerCardModal({
   });
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse") return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width - 0.5;
     const y = (e.clientY - rect.top) / rect.height - 0.5;
@@ -112,7 +113,7 @@ export function PlayerCardModal({
             exit={{ opacity: 0, scale: 0.92, y: 20 }}
             transition={{ type: "spring", duration: 0.4 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-md rounded-3xl bg-[#111827] border border-[#1F2937] p-5 sm:p-6 shadow-2xl my-auto"
+            className="relative w-full max-w-md rounded-3xl bg-[#111827] border border-[#1F2937] p-4 sm:p-6 shadow-2xl my-auto"
           >
             {/* Close Button */}
             <button
@@ -158,7 +159,7 @@ export function PlayerCardModal({
               onPointerMove={handlePointerMove}
               onPointerLeave={handlePointerLeave}
               style={{ perspective: 900 }}
-              className="flex justify-center py-3 touch-none"
+              className="flex justify-center py-1.5 sm:py-3 touch-pan-y"
             >
               <motion.div
                 style={{ rotateX, rotateY, transformStyle: "preserve-3d" }}

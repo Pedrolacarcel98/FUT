@@ -54,16 +54,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-[#090D16] text-gray-100 flex flex-col">
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[#1F2937]/80 bg-[#090D16]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 gap-2">
-          <Link href="/" className="flex items-center gap-2.5 group shrink-0">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 font-fut font-extrabold text-lg shadow-md shadow-amber-500/20 group-hover:scale-105 transition">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-3 sm:px-4 gap-2">
+          <Link href="/" className="flex items-center gap-2 group shrink-0">
+            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 font-fut font-extrabold text-base sm:text-lg shadow-md shadow-amber-500/20 group-hover:scale-105 transition">
               FP
             </div>
             <div>
-              <div className="font-fut text-lg font-extrabold tracking-wider uppercase leading-none text-white">
+              <div className="font-fut text-base sm:text-lg font-extrabold tracking-wider uppercase leading-none text-white">
                 FUT <span className="text-amber-400">Pachangas</span>
               </div>
-              <div className="text-[10px] font-medium text-emerald-400/90 tracking-wide">
+              <div className="hidden min-[370px]:block text-[10px] font-medium text-emerald-400/90 tracking-wide">
                 CLUB AMATEUR
               </div>
             </div>
@@ -102,7 +102,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition"
               >
                 <User size={14} />
-                <span className="max-w-[90px] truncate">
+                <span className="max-w-[78px] sm:max-w-[110px] truncate">
                   {currentPlayer.nickname}
                 </span>
                 <span className="font-fut text-sm text-amber-400">
@@ -136,7 +136,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-5 pb-24 md:pb-10">
+      <main className="mx-auto w-full max-w-5xl flex-1 px-3.5 sm:px-4 pt-4 sm:pt-5 pb-28 md:pb-10">
         {children}
         <InstallAppBanner />
       </main>
@@ -144,7 +144,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile-First Fixed Bottom Tab Bar */}
       <nav
         aria-label="Navegación principal"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#1F2937] bg-[#090D16]/95 backdrop-blur-lg md:hidden"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#1F2937] bg-[#090D16]/95 backdrop-blur-lg pb-[max(0.4rem,env(safe-area-inset-bottom))] md:hidden"
       >
         <div className="mx-auto grid max-w-md grid-cols-4 px-2 py-2">
           {navItems.map((item) => {

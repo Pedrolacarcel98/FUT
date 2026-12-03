@@ -20,6 +20,7 @@ import {
   Trash2,
   UserMinus,
   UserPlus,
+  Vote,
 } from "lucide-react";
 import { useFutStore } from "@/lib/store";
 import { getEffectiveMatchPhase } from "@/lib/match-phase";
@@ -78,6 +79,8 @@ export default function HomePage() {
     deleteMatch,
     getMatchPlayers,
     getMatchWaitlist,
+    getMatchVotes,
+    hasCurrentPlayerVotedInMatch,
     getPlayerCareerStats,
   } = useFutStore();
 
@@ -91,15 +94,27 @@ export default function HomePage() {
     text: string;
   } | null>(null);
 
-  // Home ONLY displays matches with open call-ups (before kickoff time)
-  const openMatches = useMemo(() => {
+  // Home displays all active matches until Admin manually closes them (status !== 'finished')
+  const activeMatches = useMemo(() => {
     if (now === null) return [];
     return matches
-      .filter((m) => getEffectiveMatchPhase(m, now) === "signup_open")
-      .sort(
-        (a, b) =>
-          new Date(a.match_date).getTime() - new Date(b.match_date).getTime()
-      );
+      .filter((m) => getEffectiveMatchPhase(m, now) !== "finished")
+      .sort((a, b) => {
+        const phaseA = getEffectiveMatchPhase(a, now);
+        const phaseB = getEffectiveMatchPhase(b, now);
+        // Upcoming signups first (soonest first), then played matches awaiting admin closure (newest first)
+        if (phaseA !== phaseB) {
+          return phaseA === "signup_open" ? -1 : 1;
+        }
+        if (phaseA === "signup_open") {
+          return (
+            new Date(a.match_date).getTime() - new Date(b.match_date).getTime()
+          );
+        }
+        return (
+          new Date(b.match_date).getTime() - new Date(a.match_date).getTime()
+        );
+      });
   }, [matches, now]);
 
   const showMatchToast = (
@@ -198,28 +213,32 @@ export default function HomePage() {
   return (
     <div className="space-y-6">
       {/* Page Title */}
-      <div className="flex items-end justify-between">
+      <div className="flex items-end justify-between gap-2">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-amber-400">
-            Convocatorias Abiertas
+            Jornadas en Curso
           </p>
           <h1 className="font-fut text-3xl sm:text-4xl font-extrabold uppercase tracking-wide text-white">
-            Próximos Partidos
+            Convocatorias y Partidos
           </h1>
         </div>
         <Link
           href="/players"
-          className="text-xs font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1"
+          className="text-xs font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-0.5 shrink-0"
         >
-          Ver álbum FUT <ChevronRight size={14} />
+          Álbum FUT <ChevronRight size={14} />
         </Link>
       </div>
 
-      {/* Open Call-Up Matches */}
-      {openMatches.length > 0 ? (
-        openMatches.map((match) => {
+      {/* Active Matches (Open Call-Ups + Played Matches Awaiting Admin Closure) */}
+      {activeMatches.length > 0 ? (
+        activeMatches.map((match) => {
+          const phase = getEffectiveMatchPhase(match, now ?? Date.now());
+          const isPlayed = phase === "voting_open";
           const roster = getMatchPlayers(match.id);
           const waitlist = getMatchWaitlist(match.id);
+          const votes = getMatchVotes(match.id);
+          const hasVoted = hasCurrentPlayerVotedInMatch(match.id);
           const teamA = roster.filter((mp) => mp.team === "A");
           const teamB = roster.filter((mp) => mp.team === "B");
           const maxPlayers = match.max_players ?? 14;
@@ -255,45 +274,57 @@ export default function HomePage() {
           return (
             <section
               key={match.id}
-              className="rounded-3xl border border-[#1F2937] bg-[#111827] p-5 sm:p-6 shadow-xl space-y-5"
+              className={`rounded-3xl border bg-[#111827] p-4 sm:p-6 shadow-xl space-y-4 sm:space-y-5 ${
+                isPlayed ? "border-emerald-500/35" : "border-[#1F2937]"
+              }`}
             >
-              {/* Header + Countdown */}
+              {/* Header + Countdown / Scoreboard */}
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
+                <div className="min-w-0 flex-1">
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
-                      isFull
+                      isPlayed
+                        ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+                        : isFull
                         ? "bg-amber-500/15 border-amber-400/40 text-amber-300"
                         : "bg-sky-500/15 border-sky-400/35 text-sky-300"
                     }`}
                   >
-                    <Sparkles size={12} />{" "}
-                    {isFull
+                    <Sparkles size={12} className="shrink-0" />{" "}
+                    {isPlayed
+                      ? "Partido Jugado · Votación MVP Abierta"
+                      : isFull
                       ? `CUPO CUBIERTO (${roster.length}/${maxPlayers})${
                           waitlist.length > 0
-                            ? ` · ${waitlist.length} EN LISTA DE ESPERA`
+                            ? ` · ${waitlist.length} EN ESPERA`
                             : ""
                         }`
                       : `Convocatoria Abierta (${roster.length}/${maxPlayers})`}
                   </span>
-                  <h2 className="mt-2 font-fut text-2xl sm:text-3xl font-extrabold uppercase text-white">
-                    {match.team_a_name}{" "}
-                    <span className="text-amber-400">VS</span>{" "}
-                    {match.team_b_name}
-                  </h2>
+
+                  {!isPlayed && (
+                    <h2 className="mt-2 font-fut text-2xl sm:text-3xl font-extrabold uppercase text-white break-words leading-tight">
+                      {match.team_a_name}{" "}
+                      <span className="text-amber-400">VS</span>{" "}
+                      {match.team_b_name}
+                    </h2>
+                  )}
                 </div>
 
-                <div className="flex items-start gap-2">
-                  {!countdown.passed && (
-                    <div className="flex items-center gap-1.5 rounded-2xl bg-[#090D16] border border-[#1F2937] px-3 py-2">
+                <div className="flex items-start gap-2 shrink-0">
+                  {!isPlayed && !countdown.passed && (
+                    <div className="flex items-center gap-1 sm:gap-1.5 rounded-2xl bg-[#090D16] border border-[#1F2937] px-2.5 sm:px-3 py-1.5 sm:py-2">
                       {[
                         { label: "D", value: countdown.days },
                         { label: "H", value: countdown.hours },
                         { label: "M", value: countdown.minutes },
                         { label: "S", value: countdown.seconds },
                       ].map((unit) => (
-                        <div key={unit.label} className="text-center min-w-[34px]">
-                          <div className="font-fut text-xl font-extrabold text-amber-400 leading-none">
+                        <div
+                          key={unit.label}
+                          className="text-center min-w-[28px] sm:min-w-[34px]"
+                        >
+                          <div className="font-fut text-lg sm:text-xl font-extrabold text-amber-400 leading-none">
                             {unit.value === null
                               ? "--"
                               : String(unit.value).padStart(2, "0")}
@@ -322,14 +353,14 @@ export default function HomePage() {
                       </button>
 
                       {openMenuId === match.id && (
-                        <div className="absolute right-0 mt-1.5 z-20 w-48 rounded-2xl border border-[#1F2937] bg-[#090D16] p-1.5 shadow-2xl space-y-1">
+                        <div className="absolute right-0 mt-1.5 z-20 w-52 rounded-2xl border border-[#1F2937] bg-[#090D16] p-1.5 shadow-2xl space-y-1">
                           <Link
                             href={`/admin/matches/${match.id}`}
                             onClick={() => setOpenMenuId(null)}
-                            className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-gray-200 hover:bg-[#111827] hover:text-amber-400"
+                            className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold text-gray-200 hover:bg-[#111827] hover:text-amber-400"
                           >
                             <Pencil size={13} />
-                            Gestionar / Editar
+                            Gestionar equipos / acta
                           </Link>
                           <button
                             type="button"
@@ -343,7 +374,7 @@ export default function HomePage() {
                                 deleteMatch(match.id);
                               }
                             }}
-                            className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/15"
+                            className="w-full flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold text-red-400 hover:bg-red-500/15"
                           >
                             <Trash2 size={13} />
                             Borrar partido
@@ -355,20 +386,78 @@ export default function HomePage() {
                 </div>
               </div>
 
+              {/* Scoreboard Banner when Match is Played */}
+              {isPlayed && (
+                <div className="rounded-2xl bg-[#090D16] border border-emerald-500/25 p-3.5 sm:p-4 space-y-3">
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
+                    <div className="text-right min-w-0">
+                      <div className="font-fut text-lg sm:text-2xl font-extrabold uppercase text-white break-words leading-tight">
+                        {match.team_a_name}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#111827] border border-amber-500/35 px-3.5 sm:px-5 py-1.5 font-fut text-2xl sm:text-4xl font-extrabold text-amber-400 whitespace-nowrap shrink-0">
+                      {match.score_a} - {match.score_b}
+                    </div>
+                    <div className="text-left min-w-0">
+                      <div className="font-fut text-lg sm:text-2xl font-extrabold uppercase text-white break-words leading-tight">
+                        {match.team_b_name}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 pt-1">
+                    <Link
+                      href={`/vote/${match.id}`}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs sm:text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-[0.99] transition"
+                    >
+                      <Vote size={16} />
+                      {hasVoted
+                        ? `Ver Votación MVP (${votes.length}/${roster.length} votos)`
+                        : `Votar al MVP del Partido (${votes.length}/${roster.length} votos)`}
+                    </Link>
+
+                    {isAdmin && (
+                      <Link
+                        href={`/admin/matches/${match.id}`}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/45 bg-amber-500/15 px-4 py-2.5 text-xs sm:text-sm font-bold text-amber-300 hover:bg-amber-500/25 transition"
+                      >
+                        <Pencil size={14} />
+                        Gestionar Equipos / Cerrar Acta
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Direct Admin Quick-Edit Banner even in signup_open */}
+              {!isPlayed && isAdmin && (
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5">
+                  <span className="text-xs text-amber-200 font-medium">
+                    Modo Admin activo
+                  </span>
+                  <Link
+                    href={`/admin/matches/${match.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400 shrink-0"
+                  >
+                    <Pencil size={13} /> Gestionar Equipos
+                  </Link>
+                </div>
+              )}
+
               {/* Date, Time & Maps */}
-              <div className="flex flex-wrap gap-2.5 text-xs sm:text-sm text-gray-300">
-                <div className="flex items-center gap-2 rounded-xl bg-[#090D16] border border-[#1F2937] px-3 py-2">
-                  <Calendar size={15} className="text-amber-400" />
+              <div className="flex flex-wrap gap-2 text-xs text-gray-300">
+                <div className="flex items-center gap-1.5 rounded-xl bg-[#090D16] border border-[#1F2937] px-3 py-2">
+                  <Calendar size={14} className="text-amber-400 shrink-0" />
                   <span>
                     {new Date(match.match_date).toLocaleDateString("es-ES", {
-                      weekday: "long",
+                      weekday: "short",
                       day: "numeric",
-                      month: "long",
+                      month: "short",
                     })}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 rounded-xl bg-[#090D16] border border-[#1F2937] px-3 py-2">
-                  <Clock size={15} className="text-amber-400" />
+                <div className="flex items-center gap-1.5 rounded-xl bg-[#090D16] border border-[#1F2937] px-3 py-2">
+                  <Clock size={14} className="text-amber-400 shrink-0" />
                   <span>
                     {new Date(match.match_date).toLocaleTimeString("es-ES", {
                       hour: "2-digit",
@@ -383,13 +472,11 @@ export default function HomePage() {
                   )}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2 rounded-xl bg-[#090D16] border border-[#1F2937] px-3 py-2 hover:border-emerald-500/40 hover:text-emerald-300 transition"
+                  className="flex items-center gap-1.5 rounded-xl bg-[#090D16] border border-[#1F2937] px-3 py-2 hover:border-emerald-500/40 hover:text-emerald-300 transition min-w-0 max-w-full"
                 >
-                  <MapPin size={15} className="text-emerald-400 shrink-0" />
-                  <span className="truncate max-w-[240px] sm:max-w-none">
-                    {match.location}
-                  </span>
-                  <ExternalLink size={13} className="text-gray-500 shrink-0" />
+                  <MapPin size={14} className="text-emerald-400 shrink-0" />
+                  <span className="truncate">{match.location}</span>
+                  <ExternalLink size={12} className="text-gray-500 shrink-0" />
                 </a>
               </div>
 
@@ -397,8 +484,9 @@ export default function HomePage() {
               {!currentPlayer && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
                   <span className="text-xs text-amber-200">
-                    Inicia sesión con tu cuenta de jugador para apuntarte por
-                    orden de llegada o entrar en la lista de espera.
+                    {isPlayed
+                      ? "Inicia sesión con tu cuenta de jugador para votar al MVP de este partido."
+                      : "Inicia sesión con tu cuenta de jugador para apuntarte por orden de llegada o entrar en la lista de espera."}
                   </span>
                   <Link
                     href="/auth"
@@ -428,7 +516,7 @@ export default function HomePage() {
               )}
 
               {/* Live Team A vs Team B */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4 pt-0.5">
                 {[
                   {
                     side: "A" as const,
@@ -459,7 +547,7 @@ export default function HomePage() {
                         borderColor: col.color.border,
                         backgroundColor: col.color.bgSoft,
                       }}
-                      className="rounded-2xl border p-4 flex flex-col gap-3"
+                      className="rounded-2xl border p-3.5 sm:p-4 flex flex-col gap-3 min-w-0"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -468,10 +556,10 @@ export default function HomePage() {
                             style={{ backgroundColor: col.color.hex }}
                             className="h-4 w-4 rounded-full border border-white/50 shrink-0 shadow-sm"
                           />
-                          <h3 className="font-fut text-xl font-extrabold uppercase text-white truncate">
+                          <h3 className="font-fut text-lg sm:text-xl font-extrabold uppercase text-white truncate">
                             {col.name}
                           </h3>
-                          <span className="text-xs font-bold text-gray-400">
+                          <span className="text-xs font-bold text-gray-400 shrink-0">
                             ({col.members.length})
                           </span>
                         </div>
@@ -485,15 +573,20 @@ export default function HomePage() {
                       {/* Mini FUT Cards */}
                       <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar min-h-[164px] items-center">
                         {col.members.length > 0 ? (
-                          col.members.map(({ player }) => {
+                          col.members.map(({ player, goals }) => {
                             const isMe = currentPlayer?.id === player.id;
                             return (
                               <div
                                 key={player.id}
-                                className={`rounded-2xl p-0.5 transition ${
+                                className={`relative rounded-2xl p-0.5 transition shrink-0 ${
                                   isMe ? "ring-2 ring-emerald-400" : ""
                                 }`}
                               >
+                                {isPlayed && goals > 0 && (
+                                  <span className="absolute top-1.5 right-1.5 z-10 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950 shadow">
+                                    ⚽ {goals}
+                                  </span>
+                                )}
                                 <FutCard
                                   player={player}
                                   size="xs"
@@ -504,20 +597,20 @@ export default function HomePage() {
                           })
                         ) : (
                           <p className="text-xs text-gray-500 px-1">
-                            Sin jugadores aún en {col.name}.
+                            Sin jugadores en {col.name}.
                           </p>
                         )}
                       </div>
 
-                      {/* Self-Service Join / Switch / Leave */}
-                      {currentPlayer && (
+                      {/* Self-Service Join / Switch / Leave ONLY while signup_open */}
+                      {!isPlayed && currentPlayer && (
                         <div className="pt-1 mt-auto">
                           {isInThisTeam ? (
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleLeave(match.id)}
-                              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 text-xs font-bold text-red-300 hover:bg-red-500/25 transition disabled:opacity-50"
+                              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2.5 text-xs font-bold text-red-300 hover:bg-red-500/25 transition disabled:opacity-50"
                             >
                               {isBusy ? (
                                 <Loader2 size={14} className="animate-spin" />
@@ -538,7 +631,7 @@ export default function HomePage() {
                                   maxPlayers
                                 )
                               }
-                              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#1F2937] bg-[#090D16] px-3 py-2 text-xs font-bold text-white hover:border-amber-400 hover:text-amber-300 transition disabled:opacity-50"
+                              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#1F2937] bg-[#090D16] px-3 py-2.5 text-xs font-bold text-white hover:border-amber-400 hover:text-amber-300 transition disabled:opacity-50"
                             >
                               {isBusy ? (
                                 <Loader2 size={14} className="animate-spin" />
@@ -559,7 +652,7 @@ export default function HomePage() {
                                   maxPlayers
                                 )
                               }
-                              className={`w-full flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition active:scale-[0.98] disabled:opacity-50 ${col.joinBtn}`}
+                              className={`w-full flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold transition active:scale-[0.98] disabled:opacity-50 ${col.joinBtn}`}
                             >
                               {isBusy ? (
                                 <Loader2 size={14} className="animate-spin" />
@@ -569,7 +662,7 @@ export default function HomePage() {
                               {`Apuntarme a ${col.name}`}
                             </button>
                           ) : (
-                            <div className="rounded-xl border border-[#1F2937] bg-[#090D16]/70 px-3 py-2 text-center text-[11px] font-semibold text-gray-400">
+                            <div className="rounded-xl border border-[#1F2937] bg-[#090D16]/70 px-3 py-2.5 text-center text-[11px] font-semibold text-gray-400">
                               Cupo completo ({roster.length}/{maxPlayers})
                             </div>
                           )}
@@ -580,30 +673,32 @@ export default function HomePage() {
                 })}
               </div>
 
-              {/* Public Waitlist Section (shown whenever match is full or queue has entries) */}
-              {(isFull || waitlist.length > 0) && (
-                <div className="rounded-2xl border border-amber-500/30 bg-[#090D16] p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Public Waitlist Section (only during open call-ups when full or non-empty) */}
+              {!isPlayed && (isFull || waitlist.length > 0) && (
+                <div className="rounded-2xl border border-amber-500/30 bg-[#090D16] p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <div>
                       <div className="flex items-center gap-2">
-                        <ListOrdered size={16} className="text-amber-400" />
+                        <ListOrdered size={16} className="text-amber-400 shrink-0" />
                         <h3 className="font-fut text-lg font-extrabold uppercase text-white">
                           Lista de Espera por Orden de Llegada ({waitlist.length})
                         </h3>
                       </div>
                       <p className="text-[11px] text-gray-400 mt-0.5">
-                        Si un titular se desapunta, el <strong className="text-amber-300">#1</strong> entra automáticamente en su lugar y recibe aviso por correo.
+                        Si un titular se desapunta, el{" "}
+                        <strong className="text-amber-300">#1</strong> entra
+                        automáticamente en su lugar y recibe aviso por correo.
                       </p>
                     </div>
 
                     {currentPlayer && !myEntry && (
-                      <div>
+                      <div className="w-full sm:w-auto">
                         {myWaitlistEntry ? (
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleLeave(match.id)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-3.5 py-2 text-xs font-bold text-red-300 hover:bg-red-500/25 transition disabled:opacity-50"
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-3.5 py-2.5 text-xs font-bold text-red-300 hover:bg-red-500/25 transition disabled:opacity-50"
                           >
                             {isBusy ? (
                               <Loader2 size={14} className="animate-spin" />
@@ -617,7 +712,7 @@ export default function HomePage() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleJoinWaitlist(match.id)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 active:scale-95 transition disabled:opacity-50"
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300 active:scale-95 transition disabled:opacity-50"
                           >
                             {isBusy ? (
                               <Loader2 size={14} className="animate-spin" />
@@ -640,7 +735,7 @@ export default function HomePage() {
                             type="button"
                             key={w.id}
                             onClick={() => setSelectedPlayer(w.player)}
-                            className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left transition ${
+                            className={`flex items-center justify-between rounded-xl border px-3 py-2.5 text-left transition ${
                               isMe
                                 ? "border-emerald-400/50 bg-emerald-500/10"
                                 : w.position === 1
@@ -681,7 +776,8 @@ export default function HomePage() {
                     </div>
                   ) : (
                     <p className="text-xs text-gray-500">
-                      Nadie en lista de espera todavía. Sé el primero en apuntarte por si se libera un hueco.
+                      Nadie en lista de espera todavía. Sé el primero en
+                      apuntarte por si se libera un hueco.
                     </p>
                   )}
                 </div>
@@ -692,14 +788,24 @@ export default function HomePage() {
       ) : (
         <section className="rounded-3xl border border-[#1F2937] bg-[#111827] p-8 text-center space-y-3">
           <p className="text-gray-400">
-            No hay ninguna convocatoria abierta ahora mismo.
+            No hay ninguna convocatoria ni partido en curso pendiente de cierre.
           </p>
-          <Link
-            href="/vote"
-            className="inline-flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/20"
-          >
-            Ir a Votaciones MVP
-          </Link>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link
+              href="/stats"
+              className="inline-flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/20"
+            >
+              Ver Historial y Rankings
+            </Link>
+            {isAdmin && (
+              <Link
+                href="/admin/matches/new"
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400"
+              >
+                Crear Nueva Pachanga
+              </Link>
+            )}
+          </div>
         </section>
       )}
 

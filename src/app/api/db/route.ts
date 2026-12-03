@@ -664,24 +664,117 @@ export async function POST(req: Request) {
           player_id: string;
           team: "A" | "B";
         }[];
+        const touchedMatchIds = new Set<string>();
         for (const u of updates) {
+          touchedMatchIds.add(u.match_id);
           await supabase
             .from("match_players")
             .update({ team: u.team })
             .eq("match_id", u.match_id)
             .eq("player_id", u.player_id);
         }
+        // Recalculate team scores when players with goals switch sides
+        for (const mid of touchedMatchIds) {
+          const { data: mps } = await supabase
+            .from("match_players")
+            .select("team, goals")
+            .eq("match_id", mid);
+          if (mps) {
+            const totalGoals = mps.reduce(
+              (acc: number, r: { goals?: number }) => acc + (r.goals ?? 0),
+              0
+            );
+            if (totalGoals > 0) {
+              const scoreA = mps
+                .filter((r: { team?: string }) => r.team === "A")
+                .reduce(
+                  (acc: number, r: { goals?: number }) => acc + (r.goals ?? 0),
+                  0
+                );
+              const scoreB = mps
+                .filter((r: { team?: string }) => r.team === "B")
+                .reduce(
+                  (acc: number, r: { goals?: number }) => acc + (r.goals ?? 0),
+                  0
+                );
+              await supabase
+                .from("matches")
+                .update({ score_a: scoreA, score_b: scoreB })
+                .eq("id", mid);
+            }
+          }
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      case "replaceMatchPlayer": {
+        const matchId = String(payload.matchId);
+        const outPlayerId = String(payload.outPlayerId);
+        const inPlayerId = String(payload.inPlayerId);
+
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc(
+          "admin_replace_match_player",
+          {
+            p_match_id: matchId,
+            p_out_player_id: outPlayerId,
+            p_in_player_id: inPlayerId,
+          }
+        );
+
+        if (rpcErr) {
+          return NextResponse.json(
+            { ok: false, error: rpcErr.message },
+            { status: 400 }
+          );
+        }
+
+        const parsed = (rpcRes ?? { ok: false }) as Record<string, unknown>;
+        if (parsed.ok === false) {
+          return NextResponse.json(parsed, { status: 400 });
+        }
+        return NextResponse.json(parsed);
+      }
+
+      case "reopenMatch": {
+        const matchId = String(payload.matchId);
+        const { error } = await supabase
+          .from("matches")
+          .update({ status: "voting_open" })
+          .eq("id", matchId);
+        if (error) {
+          return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      case "clearMatchVotes": {
+        const matchId = String(payload.matchId);
+        const { error } = await supabase
+          .from("match_votes")
+          .delete()
+          .eq("match_id", matchId);
+        if (error) {
+          return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+        }
+        await supabase
+          .from("matches")
+          .update({ mvp_player_id: null })
+          .eq("id", matchId);
         return NextResponse.json({ ok: true });
       }
 
       case "updateMatchScoreAndGoals": {
         const matchId = String(payload.matchId);
+        const updateMatchRow: Record<string, unknown> = {
+          score_a: payload.scoreA,
+          score_b: payload.scoreB,
+        };
+        if (payload.markPlayed === true) {
+          updateMatchRow.status = "voting_open";
+        }
         const { error } = await supabase
           .from("matches")
-          .update({
-            score_a: payload.scoreA,
-            score_b: payload.scoreB,
-          })
+          .update(updateMatchRow)
           .eq("id", matchId);
         if (error) {
           return NextResponse.json({ ok: false, error: error.message }, { status: 400 });

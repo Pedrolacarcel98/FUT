@@ -4,9 +4,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowLeftRight,
+  Bell,
+  CalendarPlus,
   Check,
+  CheckCircle2,
   Scale,
   Send,
   Users,
@@ -16,21 +20,32 @@ import { balanceTeams } from "@/lib/team-balancer";
 import { sendNotification } from "@/lib/notify-client";
 import { TEAM_COLOR_LIST, TEAM_COLORS, type TeamColorId } from "@/types/fut";
 
+function formatLocalInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
 export default function NewMatchPage() {
   const router = useRouter();
   const { hydrated, isAdmin, players, createMatch } = useFutStore();
 
-  const defaultDate = useMemo(() => {
+  const futureDefaultDate = useMemo(() => {
     const d = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
     d.setHours(20, 30, 0, 0);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-      d.getHours()
-    )}:${pad(d.getMinutes())}`;
+    return formatLocalInput(d);
   }, []);
 
+  const yesterdayDefaultDate = useMemo(() => {
+    const d = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    d.setHours(20, 30, 0, 0);
+    return formatLocalInput(d);
+  }, []);
+
+  const [mode, setMode] = useState<"upcoming" | "played">("upcoming");
   const [maxPlayers, setMaxPlayers] = useState(14);
-  const [matchDate, setMatchDate] = useState(defaultDate);
+  const [matchDate, setMatchDate] = useState(futureDefaultDate);
   const [location, setLocation] = useState(
     "Polideportivo Municipal Canal — Campo 2"
   );
@@ -41,6 +56,8 @@ export default function NewMatchPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [teamAIds, setTeamAIds] = useState<string[]>([]);
   const [teamBIds, setTeamBIds] = useState<string[]>([]);
+  const [notifyByEmail, setNotifyByEmail] = useState(true);
+  const [capError, setCapError] = useState<string | null>(null);
 
   useEffect(() => {
     if (hydrated && !isAdmin) {
@@ -50,12 +67,74 @@ export default function NewMatchPage() {
 
   if (!hydrated || !isAdmin) return null;
 
-  const togglePlayer = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
+  const switchMode = (nextMode: "upcoming" | "played") => {
+    setMode(nextMode);
+    setCapError(null);
+    if (nextMode === "played") {
+      setMatchDate(yesterdayDefaultDate);
+      setNotifyByEmail(false);
+    } else {
+      setMatchDate(futureDefaultDate);
+      setNotifyByEmail(true);
+    }
+  };
+
+  const handleChangeMaxPlayers = (cap: number) => {
+    if (selectedIds.length > cap) {
+      setCapError(
+        `Ya tienes ${selectedIds.length} jugadores seleccionados. Desmarca ${
+          selectedIds.length - cap
+        } antes de bajar el cupo a ${cap}.`
+      );
+      return;
+    }
+    setCapError(null);
+    setMaxPlayers(cap);
+  };
+
+  const assignPlayerToTeam = (id: string, team: "A" | "B") => {
+    setCapError(null);
+    const alreadySelected = selectedIds.includes(id);
+    if (!alreadySelected && selectedIds.length >= maxPlayers) {
+      setCapError(
+        `Cupo máximo alcanzado (${maxPlayers}/${maxPlayers}). Desmarca a otro jugador o sube el cupo de plazas.`
+      );
+      return;
+    }
+    if (!alreadySelected) {
+      setSelectedIds((prev) => [...prev, id]);
+    }
+    if (team === "A") {
+      setTeamBIds((prev) => prev.filter((x) => x !== id));
+      setTeamAIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    } else {
+      setTeamAIds((prev) => prev.filter((x) => x !== id));
+      setTeamBIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    }
+  };
+
+  const unselectPlayer = (id: string) => {
+    setCapError(null);
+    setSelectedIds((prev) => prev.filter((x) => x !== id));
     setTeamAIds((prev) => prev.filter((x) => x !== id));
     setTeamBIds((prev) => prev.filter((x) => x !== id));
+  };
+
+  const togglePlayerAuto = (id: string) => {
+    if (selectedIds.includes(id)) {
+      unselectPlayer(id);
+      return;
+    }
+    if (selectedIds.length >= maxPlayers) {
+      setCapError(
+        `Cupo máximo alcanzado (${maxPlayers}/${maxPlayers}). Desmarca a alguien si quieres cambiarlo.`
+      );
+      return;
+    }
+    setCapError(null);
+    const defaultSide: "A" | "B" =
+      teamAIds.length <= teamBIds.length ? "A" : "B";
+    assignPlayerToTeam(id, defaultSide);
   };
 
   const handleAutoBalance = () => {
@@ -103,7 +182,6 @@ export default function NewMatchPage() {
     let finalA = teamAIds;
     let finalB = teamBIds;
 
-    // If admin pre-selected players without clicking auto-balance, balance them cleanly
     if (finalA.length === 0 && finalB.length === 0 && selectedIds.length > 0) {
       const balanced = balanceTeams(
         players.filter((p) => selectedIds.includes(p.id))
@@ -113,7 +191,8 @@ export default function NewMatchPage() {
     }
 
     const created = createMatch({
-      max_players: Math.max(maxPlayers, finalA.length + finalB.length),
+      status: mode === "played" ? "voting_open" : "scheduled",
+      max_players: maxPlayers,
       match_date: new Date(matchDate).toISOString(),
       location,
       team_a_name: teamAName,
@@ -124,27 +203,29 @@ export default function NewMatchPage() {
       teamBPlayerIds: finalB,
     });
 
-    const recipients = players
-      .filter((p) => p.notify_emails !== false && Boolean(p.email))
-      .map((p) => p.email as string);
+    if (notifyByEmail) {
+      const recipients = players
+        .filter((p) => p.notify_emails !== false && Boolean(p.email))
+        .map((p) => p.email as string);
 
-    if (recipients.length > 0) {
-      void sendNotification({
-        type: "new_match",
-        recipients,
-        matchDate: created.match_date,
-        location: created.location,
-        teamAName: created.team_a_name,
-        teamBName: created.team_b_name,
-        maxPlayers: created.max_players ?? 14,
-      });
+      if (recipients.length > 0) {
+        void sendNotification({
+          type: "new_match",
+          recipients,
+          matchDate: created.match_date,
+          location: created.location,
+          teamAName: created.team_a_name,
+          teamBName: created.team_b_name,
+          maxPlayers: created.max_players ?? 14,
+        });
+      }
     }
 
     router.push(`/admin/matches/${created.id}`);
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 pb-6">
       <div>
         <Link
           href="/admin"
@@ -153,28 +234,59 @@ export default function NewMatchPage() {
           <ArrowLeft size={14} /> Volver al Panel
         </Link>
         <h1 className="font-fut text-3xl font-extrabold uppercase text-white">
-          Nueva Convocatoria
+          {mode === "upcoming"
+            ? "Nueva Convocatoria"
+            : "Registrar Partido Ya Jugado"}
         </h1>
-        <p className="text-xs text-gray-400">
-          Al publicar, el partido quedará abierto en Inicio hasta la hora de
-          comienzo para que cada jugador elija su equipo o se cambie.
+        <p className="text-xs text-gray-400 mt-0.5">
+          {mode === "upcoming"
+            ? "Quedará abierto en Inicio por orden de llegada hasta la hora del partido."
+            : "Crea directamente el partido como jugado con votaciones MVP abiertas y pasa a anotar goles y asistencias."}
         </p>
       </div>
 
-      <form onSubmit={handlePublish} className="space-y-6">
+      {/* Mode Switcher */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-2xl border border-[#1F2937] bg-[#111827] p-1.5">
+        <button
+          type="button"
+          onClick={() => switchMode("upcoming")}
+          className={`flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-bold transition ${
+            mode === "upcoming"
+              ? "bg-amber-500 text-slate-950"
+              : "text-gray-400 hover:text-white"
+          }`}
+        >
+          <CalendarPlus size={15} />
+          Próxima Convocatoria (Abierta)
+        </button>
+        <button
+          type="button"
+          onClick={() => switchMode("played")}
+          className={`flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-bold transition ${
+            mode === "played"
+              ? "bg-emerald-500 text-slate-950"
+              : "text-gray-400 hover:text-white"
+          }`}
+        >
+          <CheckCircle2 size={15} />
+          Partido Ya Jugado (Abrir Votaciones)
+        </button>
+      </div>
+
+      <form onSubmit={handlePublish} className="space-y-5">
         {/* Match Details */}
-        <section className="rounded-3xl border border-[#1F2937] bg-[#111827] p-5 space-y-4">
+        <section className="rounded-3xl border border-[#1F2937] bg-[#111827] p-4 sm:p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-gray-300">
-                Fecha y hora (cierre automático de inscripciones)
+                Fecha y hora del partido
               </label>
               <input
                 type="datetime-local"
                 required
                 value={matchDate}
                 onChange={(e) => setMatchDate(e.target.value)}
-                className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white focus:border-amber-500 focus:outline-none"
               />
             </div>
 
@@ -187,7 +299,7 @@ export default function NewMatchPage() {
                 required
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white focus:border-amber-500 focus:outline-none"
               />
             </div>
 
@@ -199,29 +311,27 @@ export default function NewMatchPage() {
                   style={{ backgroundColor: TEAM_COLORS[teamAColor].hex }}
                 />
               </label>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <input
-                  type="text"
-                  value={teamAName}
-                  onChange={(e) => setTeamAName(e.target.value)}
-                  className="flex-1 rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
-                />
-                <div className="flex items-center gap-1.5 rounded-xl border border-[#1F2937] bg-[#090D16] px-2.5 py-2">
-                  {TEAM_COLOR_LIST.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      title={c.label}
-                      onClick={() => setTeamAColor(c.id)}
-                      style={{ backgroundColor: c.hex }}
-                      className={`h-5 w-5 rounded-full border transition ${
-                        teamAColor === c.id
-                          ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-[#090D16] scale-110 border-white"
-                          : "border-white/30 opacity-75 hover:opacity-100"
-                      }`}
-                    />
-                  ))}
-                </div>
+              <input
+                type="text"
+                value={teamAName}
+                onChange={(e) => setTeamAName(e.target.value)}
+                className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white focus:border-amber-500 focus:outline-none"
+              />
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#1F2937] bg-[#090D16] p-2.5">
+                {TEAM_COLOR_LIST.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    title={c.label}
+                    onClick={() => setTeamAColor(c.id)}
+                    style={{ backgroundColor: c.hex }}
+                    className={`h-7 w-7 rounded-full border transition ${
+                      teamAColor === c.id
+                        ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-[#090D16] scale-110 border-white"
+                        : "border-white/30 opacity-75 hover:opacity-100"
+                    }`}
+                  />
+                ))}
               </div>
             </div>
 
@@ -233,67 +343,87 @@ export default function NewMatchPage() {
                   style={{ backgroundColor: TEAM_COLORS[teamBColor].hex }}
                 />
               </label>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <input
-                  type="text"
-                  value={teamBName}
-                  onChange={(e) => setTeamBName(e.target.value)}
-                  className="flex-1 rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
-                />
-                <div className="flex items-center gap-1.5 rounded-xl border border-[#1F2937] bg-[#090D16] px-2.5 py-2">
-                  {TEAM_COLOR_LIST.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      title={c.label}
-                      onClick={() => setTeamBColor(c.id)}
-                      style={{ backgroundColor: c.hex }}
-                      className={`h-5 w-5 rounded-full border transition ${
-                        teamBColor === c.id
-                          ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-[#090D16] scale-110 border-white"
-                          : "border-white/30 opacity-75 hover:opacity-100"
-                      }`}
-                    />
-                  ))}
-                </div>
+              <input
+                type="text"
+                value={teamBName}
+                onChange={(e) => setTeamBName(e.target.value)}
+                className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white focus:border-amber-500 focus:outline-none"
+              />
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#1F2937] bg-[#090D16] p-2.5">
+                {TEAM_COLOR_LIST.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    title={c.label}
+                    onClick={() => setTeamBColor(c.id)}
+                    style={{ backgroundColor: c.hex }}
+                    className={`h-7 w-7 rounded-full border transition ${
+                      teamBColor === c.id
+                        ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-[#090D16] scale-110 border-white"
+                        : "border-white/30 opacity-75 hover:opacity-100"
+                    }`}
+                  />
+                ))}
               </div>
             </div>
           </div>
 
-          <div className="space-y-1.5 pt-1">
+          <div className="space-y-2 pt-1">
             <label className="text-xs font-semibold text-gray-300">
-              Plazas máximas del partido (bloquea nuevas inscripciones al llenarse)
+              Cupo máximo estricto del partido
             </label>
             <div className="flex flex-wrap gap-2">
               {[10, 12, 14, 16, 22].map((cap) => (
                 <button
                   key={cap}
                   type="button"
-                  onClick={() => setMaxPlayers(cap)}
-                  className={`rounded-xl px-4 py-2 font-fut text-sm font-bold transition ${
+                  onClick={() => handleChangeMaxPlayers(cap)}
+                  className={`rounded-xl px-3.5 py-2 font-fut text-sm font-bold transition ${
                     maxPlayers === cap
                       ? "bg-amber-500 text-slate-950"
                       : "bg-[#090D16] border border-[#1F2937] text-gray-300"
                   }`}
                 >
-                  {cap} jugadores ({cap / 2}v{cap / 2})
+                  {cap} ({cap / 2}v{cap / 2})
                 </button>
               ))}
             </div>
           </div>
+
+          <label className="flex items-start sm:items-center gap-2.5 rounded-2xl border border-[#1F2937] bg-[#090D16] p-3 text-xs text-gray-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={notifyByEmail}
+              onChange={(e) => setNotifyByEmail(e.target.checked)}
+              className="mt-0.5 sm:mt-0 h-4 w-4 rounded accent-amber-500 shrink-0"
+            />
+            <span>
+              <Bell size={13} className="inline mr-1 text-amber-400 -mt-0.5" />
+              Enviar correo de nueva convocatoria a los jugadores suscritos
+              {mode === "played" && (
+                <span className="text-gray-500">
+                  {" "}
+                  (desactivado por defecto al registrar un partido ya jugado)
+                </span>
+              )}
+            </span>
+          </label>
         </section>
 
-        {/* Optional Pre-Enrolled Players */}
-        <section className="rounded-3xl border border-[#1F2937] bg-[#111827] p-5 space-y-4">
+        {/* Players Selection with Direct Team A / Team B Assignment */}
+        <section className="rounded-3xl border border-[#1F2937] bg-[#111827] p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-fut text-xl font-extrabold uppercase text-white flex items-center gap-2">
                 <Users size={18} className="text-amber-400" />
-                Pre-añadir jugadores (opcional · {selectedIds.length})
+                {mode === "played"
+                  ? `Alineación que jugó (${selectedIds.length}/${maxPlayers})`
+                  : `Pre-inscritos opcionales (${selectedIds.length}/${maxPlayers})`}
               </h2>
               <p className="text-xs text-gray-400">
-                Déjalo vacío si quieres que se apunten todos solos, o selecciona
-                a los fijos y autobalancéalos.
+                {mode === "played"
+                  ? "Asigna cada jugador a A o B respetando el cupo. En el siguiente paso podrás anotar los goles."
+                  : "Déjalo vacío para que se apunten todos por orden de llegada, o asigna ya a los fijos."}
               </p>
             </div>
 
@@ -301,46 +431,98 @@ export default function NewMatchPage() {
               <button
                 type="button"
                 onClick={handleAutoBalance}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 active:scale-95 transition"
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 active:scale-95 transition"
               >
-                <Scale size={15} />
+                <Scale size={14} />
                 Autobalancear
               </button>
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+          {capError && (
+            <div className="flex items-center gap-2 rounded-xl border border-red-500/35 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-300">
+              <AlertCircle size={15} className="shrink-0" />
+              <span>{capError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
             {players.map((p) => {
-              const checked = selectedIds.includes(p.id);
+              const inA = teamAIds.includes(p.id);
+              const inB = teamBIds.includes(p.id);
               return (
-                <button
-                  type="button"
+                <div
                   key={p.id}
-                  onClick={() => togglePlayer(p.id)}
-                  className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left transition ${
-                    checked
-                      ? "border-amber-500/50 bg-amber-500/15 text-white"
-                      : "border-[#1F2937] bg-[#090D16] text-gray-400 hover:border-gray-600"
+                  className={`flex items-center justify-between rounded-xl border px-3 py-2 gap-2 transition ${
+                    inA
+                      ? "border-sky-500/50 bg-sky-500/10"
+                      : inB
+                      ? "border-amber-500/50 bg-amber-500/10"
+                      : "border-[#1F2937] bg-[#090D16]"
                   }`}
                 >
-                  <div className="truncate">
-                    <div className="text-xs font-bold truncate">
-                      {p.nickname}
+                  <button
+                    type="button"
+                    onClick={() => togglePlayerAuto(p.id)}
+                    className="flex items-center gap-2 min-w-0 text-left flex-1"
+                  >
+                    <div className="truncate">
+                      <div className="text-xs font-bold text-white truncate">
+                        {p.nickname}
+                      </div>
+                      <div className="text-[10px] text-gray-400">
+                        {p.position} · Media {p.overall}
+                      </div>
                     </div>
-                    <div className="text-[10px] text-gray-400">
-                      {p.position} · {p.overall}
-                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        inA ? unselectPlayer(p.id) : assignPlayerToTeam(p.id, "A")
+                      }
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                        inA
+                          ? "bg-sky-500 text-slate-950"
+                          : "border border-sky-500/35 bg-sky-500/10 text-sky-300"
+                      }`}
+                    >
+                      {inA ? (
+                        <span className="inline-flex items-center gap-0.5">
+                          <Check size={11} /> A
+                        </span>
+                      ) : (
+                        "+ A"
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        inB ? unselectPlayer(p.id) : assignPlayerToTeam(p.id, "B")
+                      }
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                        inB
+                          ? "bg-amber-500 text-slate-950"
+                          : "border border-amber-500/35 bg-amber-500/10 text-amber-300"
+                      }`}
+                    >
+                      {inB ? (
+                        <span className="inline-flex items-center gap-0.5">
+                          <Check size={11} /> B
+                        </span>
+                      ) : (
+                        "+ B"
+                      )}
+                    </button>
                   </div>
-                  {checked && (
-                    <Check size={14} className="text-amber-400 shrink-0 ml-1" />
-                  )}
-                </button>
+                </div>
               );
             })}
           </div>
         </section>
 
-        {/* Preview if pre-balanced */}
+        {/* Preview if players assigned */}
         {(teamAPlayers.length > 0 || teamBPlayers.length > 0) && (
           <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {[
@@ -365,12 +547,12 @@ export default function NewMatchPage() {
                 key={col.side}
                 className={`rounded-3xl border bg-[#111827] p-4 space-y-3 ${col.accent}`}
               >
-                <div className="flex items-center justify-between">
-                  <h3 className="font-fut text-xl font-extrabold uppercase text-white">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-fut text-xl font-extrabold uppercase text-white truncate">
                     {col.name} ({col.list.length})
                   </h3>
                   <span
-                    className={`rounded-xl px-2.5 py-0.5 font-fut text-sm font-extrabold ${col.badge}`}
+                    className={`rounded-xl px-2.5 py-0.5 font-fut text-sm font-extrabold shrink-0 ${col.badge}`}
                   >
                     MEDIA {col.avg}
                   </span>
@@ -380,17 +562,17 @@ export default function NewMatchPage() {
                   {col.list.map((p) => (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between rounded-xl bg-[#090D16] border border-[#1F2937] px-3 py-2"
+                      className="flex items-center justify-between rounded-xl bg-[#090D16] border border-[#1F2937] px-3 py-2 gap-2"
                     >
-                      <div className="flex items-center gap-2.5">
-                        <span className="font-fut text-lg font-extrabold text-amber-400 w-6">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="font-fut text-lg font-extrabold text-amber-400 w-6 shrink-0">
                           {p.overall}
                         </span>
-                        <div>
-                          <div className="text-xs font-bold text-white">
+                        <div className="truncate">
+                          <div className="text-xs font-bold text-white truncate">
                             {p.nickname}
                           </div>
-                          <div className="text-[10px] text-gray-500">
+                          <div className="text-[10px] text-gray-500 truncate">
                             {p.position} · {p.name}
                           </div>
                         </div>
@@ -398,9 +580,10 @@ export default function NewMatchPage() {
                       <button
                         type="button"
                         onClick={() => movePlayer(p.id, col.side)}
-                        className="rounded-lg border border-[#1F2937] px-2 py-1 text-[10px] font-semibold text-gray-300 hover:border-amber-400 hover:text-amber-300 flex items-center gap-1"
+                        className="rounded-xl border border-[#1F2937] px-2.5 py-1.5 text-[11px] font-semibold text-gray-300 hover:border-amber-400 hover:text-amber-300 flex items-center gap-1 shrink-0"
                       >
-                        <ArrowLeftRight size={12} /> Mover
+                        <ArrowLeftRight size={12} />{" "}
+                        {col.side === "A" ? "→ B" : "→ A"}
                       </button>
                     </div>
                   ))}
@@ -412,10 +595,16 @@ export default function NewMatchPage() {
 
         <button
           type="submit"
-          className="w-full flex items-center justify-center gap-2 rounded-2xl bg-amber-500 px-5 py-3.5 text-sm font-bold text-slate-950 hover:bg-amber-400 active:scale-[0.99] transition"
+          className={`w-full flex items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-extrabold text-slate-950 active:scale-[0.99] transition ${
+            mode === "played"
+              ? "bg-emerald-500 hover:bg-emerald-400"
+              : "bg-amber-500 hover:bg-amber-400"
+          }`}
         >
           <Send size={16} />
-          Publicar Convocatoria
+          {mode === "played"
+            ? "Guardar Equipos y Pasar a Anotar Goles (Votación Abierta)"
+            : "Publicar Convocatoria"}
         </button>
       </form>
     </div>
