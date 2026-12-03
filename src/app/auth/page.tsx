@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bell,
@@ -34,6 +34,17 @@ export default function AuthPage() {
   const [processingPhoto, setProcessingPhoto] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const exportCardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mode") === "login") {
+      setMode("login");
+    }
+    const prefillEmail = params.get("email");
+    if (prefillEmail) {
+      setEmail(prefillEmail.trim().toLowerCase());
+    }
+  }, []);
 
   const previewCard: Player = {
     id: "register-preview",

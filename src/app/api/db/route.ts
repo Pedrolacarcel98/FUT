@@ -1,14 +1,32 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import {
   getSupabaseAdmin,
   isSupabaseServerConfigured,
 } from "@/lib/supabase/server";
-import { isMailerConfigured, sendWaitlistPromotedEmail } from "@/lib/mailer";
-import { isDeliverableEmail } from "@/lib/validation";
-import type { Player } from "@/types/fut";
+import {
+  isMailerConfigured,
+  sendAdminCredentialsEmail,
+  sendWaitlistPromotedEmail,
+} from "@/lib/mailer";
+import {
+  isDeliverableEmail,
+  isValidEmail,
+} from "@/lib/validation";
+import { computeOverall, type Player } from "@/types/fut";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+function generateRandomPassword(length = 8): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const bytes = randomBytes(length);
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
 
 async function maybeUploadAvatar(
   avatarUrl: string | null | undefined,
@@ -315,12 +333,64 @@ export async function POST(req: Request) {
 
       case "upsertPlayer": {
         const p = payload.player as Player;
+        const generatePassword = Boolean(payload.generatePassword);
+        const isPasswordReset = Boolean(payload.isPasswordReset);
+        const cardPngDataUrl =
+          typeof payload.cardPngDataUrl === "string"
+            ? payload.cardPngDataUrl
+            : null;
+
+        const normalizedEmail = p.email
+          ? String(p.email).trim().toLowerCase()
+          : null;
+
+        if (normalizedEmail && !isValidEmail(normalizedEmail)) {
+          return NextResponse.json(
+            { ok: false, error: "El formato del correo electrónico no es válido." },
+            { status: 400 }
+          );
+        }
+
+        if (normalizedEmail) {
+          const { data: dup } = await supabase
+            .from("players")
+            .select("id, nickname")
+            .eq("email", normalizedEmail)
+            .neq("id", p.id)
+            .maybeSingle();
+          if (dup) {
+            return NextResponse.json(
+              {
+                ok: false,
+                error: `Ese correo ya está vinculado a la carta de ${dup.nickname}.`,
+              },
+              { status: 400 }
+            );
+          }
+        }
+
+        // Check if existing row had no password yet when assigning an email
+        const { data: existingRow } = await supabase
+          .from("players")
+          .select("id, email, password")
+          .eq("id", p.id)
+          .maybeSingle();
+
+        const needsNewPassword =
+          Boolean(normalizedEmail) &&
+          (generatePassword ||
+            !existingRow ||
+            !existingRow.password ||
+            existingRow.email !== normalizedEmail);
+
+        const plainPassword = needsNewPassword ? generateRandomPassword(8) : null;
+
         const avatarUrl = await maybeUploadAvatar(p.avatar_url, p.id);
         const row: Record<string, unknown> = {
           id: p.id,
           name: p.name,
           nickname: p.nickname,
-          email: p.email ?? null,
+          email: normalizedEmail,
           role: p.role ?? "player",
           notify_emails: p.notify_emails ?? true,
           last_delta: p.last_delta ?? 0,
@@ -336,13 +406,67 @@ export async function POST(req: Request) {
           physical: p.physical,
           performance_bonus: p.performance_bonus ?? 0,
         };
+        if (plainPassword) {
+          row.password = plainPassword;
+        }
+
         const { error } = await supabase
           .from("players")
           .upsert(row, { onConflict: "id" });
         if (error) {
           return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
         }
-        return NextResponse.json({ ok: true, avatar_url: avatarUrl });
+
+        if (normalizedEmail && p.notify_emails !== false) {
+          await supabase.from("subscribers").upsert(
+            {
+              email: normalizedEmail,
+              player_id: p.id,
+              is_active: true,
+            },
+            { onConflict: "email" }
+          );
+        }
+
+        let emailSent = false;
+        let emailWarning: string | undefined;
+        if (plainPassword && normalizedEmail) {
+          if (!isMailerConfigured()) {
+            emailWarning =
+              "Carta guardada, pero el servicio de correo no está configurado en el servidor.";
+          } else if (!isDeliverableEmail(normalizedEmail)) {
+            emailWarning =
+              "Carta guardada (correo de prueba no entregable omitido).";
+          } else {
+            try {
+              const overall = computeOverall(p, p.performance_bonus ?? 0);
+              await sendAdminCredentialsEmail({
+                to: normalizedEmail,
+                name: p.name,
+                nickname: p.nickname,
+                position: p.position,
+                overall,
+                password: plainPassword,
+                isPasswordReset: Boolean(existingRow && isPasswordReset),
+                cardPngDataUrl,
+              });
+              emailSent = true;
+            } catch (mailErr) {
+              console.error("Error enviando credenciales de nueva carta:", mailErr);
+              emailWarning =
+                "La carta se guardó, pero falló el envío del correo con la contraseña.";
+            }
+          }
+        }
+
+        return NextResponse.json({
+          ok: true,
+          avatar_url: avatarUrl,
+          email: normalizedEmail,
+          credentialsGenerated: Boolean(plainPassword),
+          emailSent,
+          emailWarning,
+        });
       }
 
       case "deletePlayer": {

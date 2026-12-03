@@ -63,7 +63,7 @@ flowchart TB
 ## Roles del sistema
 - **Visitante anónimo:** consulta convocatorias abiertas, álbum de cartas y rankings/historial.
 - **Jugador registrado:** gestiona su perfil y foto, se apunta por estricto orden de llegada a cualquier equipo (hasta alcanzar el cupo global `max_players`; a partir de ahí entra automáticamente en `match_waitlist` con timestamp de servidor `HH:mm:ss` y autopromoción + email si queda vacante), cambia de equipo o se desapunta antes del inicio, y emite voto MVP (sin autovoto) durante la ventana de 7 días tras el inicio del partido.
-- **Administrador:** crea/edita/elimina jugadores y cartas (medias 1–99 y rarezas especiales), crea convocatorias abiertas o partidos ya jugados (con votaciones abiertas), gestiona equipos y sustituciones 1x1 (`Titular ↔ Reserva` respetando siempre `max_players`) en cualquier fase desde móvil, registra goles/asistencias y es el único que cierra manualmente los partidos para archivarlos en Rankings.
+- **Administrador:** crea/edita/elimina jugadores y cartas (medias 1–99, rarezas especiales y envío automático de correo con usuario + contraseña aleatoria al dar de alta o regenerar acceso), crea convocatorias abiertas o partidos ya jugados (con votaciones abiertas), gestiona equipos y sustituciones 1x1 (`Titular ↔ Reserva` respetando siempre `max_players`) en cualquier fase desde móvil, registra goles/asistencias y es el único que cierra manualmente los partidos para archivarlos en Rankings.
 
 ## Decisiones y deuda técnica conocida
 - **Progresión y estado de forma:** documentado en [`ADR-001`](../../decisions/ADR-001-progresion-y-bonus-rendimiento.md).

@@ -123,6 +123,86 @@ function wrapEmailLayout(
 </html>`;
 }
 
+export async function sendAdminCredentialsEmail(params: {
+  to: string;
+  name: string;
+  nickname: string;
+  position: string;
+  overall: number;
+  password: string;
+  isPasswordReset?: boolean;
+  cardPngDataUrl?: string | null;
+}) {
+  const { transporter, gmailUser } = getTransporter();
+  const { appUrl } = getMailerConfig();
+  const pngBuffer = extractPngBuffer(params.cardPngDataUrl);
+  const loginUrl = `${appUrl}/auth?mode=login&email=${encodeURIComponent(
+    params.to
+  )}`;
+
+  const cardBlock = pngBuffer
+    ? `
+      <div style="text-align:center;margin:18px 0 20px 0;padding:18px 12px;border-radius:18px;background:radial-gradient(circle at center,rgba(245,158,11,0.12) 0%,#090D16 75%);border:1px solid #1F2937;">
+        <img src="cid:fut-admin-card-png" alt="Carta FUT de ${params.nickname}" width="210" style="display:block;margin:0 auto;max-width:100%;height:auto;" />
+      </div>
+    `
+    : "";
+
+  const introText = params.isPasswordReset
+    ? `El administrador ha generado una nueva contraseña de acceso para tu carta <strong style="color:#FBBF24;">${params.nickname}</strong>.`
+    : `El administrador del club ha creado tu carta oficial <strong style="color:#FBBF24;">${params.nickname}</strong> (<strong style="color:#E5E7EB;">${params.position} · Media ${params.overall}</strong>) en <strong style="color:#FFFFFF;">FUT Pachangas</strong>.`;
+
+  const html = wrapEmailLayout(
+    params.isPasswordReset
+      ? `Tus nuevas credenciales, ${params.nickname}`
+      : `¡Tu carta está lista, ${params.nickname}!`,
+    `
+      <p style="margin:0 0 12px 0;font-size:15px;color:#F3F4F6;">Hola <strong style="color:#FFFFFF;">${params.name}</strong>,</p>
+      <p style="margin:0 0 16px 0;">${introText}</p>
+
+      ${cardBlock}
+
+      <div style="background-color:#090D16;border:1px solid rgba(245,158,11,0.45);border-radius:16px;padding:16px 18px;margin-bottom:22px;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#FBBF24;margin-bottom:10px;">
+          Datos para iniciar sesión
+        </div>
+        <div style="margin-bottom:8px;font-size:14px;">
+          👤 Usuario (Correo): <strong style="color:#FFFFFF;">${params.to}</strong>
+        </div>
+        <div style="font-size:14px;">
+          🔑 Contraseña: <code style="display:inline-block;padding:3px 10px;border-radius:8px;background-color:#111827;border:1px solid #374151;color:#34D399;font-size:15px;font-weight:800;letter-spacing:0.06em;">${params.password}</code>
+        </div>
+      </div>
+
+      <div style="text-align:center;">
+        <a href="${loginUrl}" style="display:inline-block;background:linear-gradient(90deg,#F59E0B,#FACC15);color:#090D16;text-decoration:none;font-weight:900;letter-spacing:0.05em;text-transform:uppercase;padding:13px 26px;border-radius:14px;font-size:13px;">
+          Iniciar sesión con mi carta
+        </a>
+      </div>
+    `,
+    params.isPasswordReset ? "🔑 Acceso Actualizado" : "⚽ Nueva Carta del Club"
+  );
+
+  await transporter.sendMail({
+    from: `"FUT Pachangas" <${gmailUser}>`,
+    to: params.to,
+    subject: params.isPasswordReset
+      ? `🔑 Nuevas credenciales de acceso — ${params.nickname}`
+      : `⚽ ¡Tu carta ${params.nickname} está lista! Aquí tienes tu usuario y contraseña`,
+    html,
+    attachments: pngBuffer
+      ? [
+          {
+            filename: `FUT-${params.nickname.toLowerCase().replace(/\s+/g, "-")}.png`,
+            content: pngBuffer,
+            contentType: "image/png",
+            cid: "fut-admin-card-png",
+          },
+        ]
+      : [],
+  });
+}
+
 export async function sendWelcomeEmail(params: {
   to: string;
   name: string;

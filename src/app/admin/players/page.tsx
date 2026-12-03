@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,7 +8,9 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  KeyRound,
   Loader2,
+  Mail,
   Pencil,
   Plus,
   RotateCcw,
@@ -18,6 +20,7 @@ import {
 } from "lucide-react";
 import { useFutStore } from "@/lib/store";
 import { processAvatarImage } from "@/lib/image-resize";
+import { isValidEmail } from "@/lib/validation";
 import { FutCard } from "@/components/fut/FutCard";
 import {
   CARD_TIER_LABELS,
@@ -40,6 +43,8 @@ interface PlayerFormState {
   id?: string;
   name: string;
   nickname: string;
+  email: string;
+  resetPassword: boolean;
   avatar_url: string | null;
   position: Position;
   special_tier: SpecialCardOption;
@@ -55,6 +60,8 @@ interface PlayerFormState {
 const EMPTY_FORM: PlayerFormState = {
   name: "",
   nickname: "",
+  email: "",
+  resetPassword: false,
   avatar_url: null,
   position: "MED",
   special_tier: "auto",
@@ -79,6 +86,7 @@ export default function AdminPlayersPage() {
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const exportCardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (hydrated && !isAdmin) {
@@ -112,7 +120,8 @@ export default function AdminPlayersPage() {
   const previewPlayer: Player = {
     id: form.id ?? "preview",
     name: form.name || "Nombre Jugador",
-    nickname: form.nickname || "MOTE FUT",
+    nickname: (form.nickname || "MOTE FUT").trim().toUpperCase(),
+    email: form.email.trim().toLowerCase() || null,
     avatar_url: form.avatar_url,
     position: form.position,
     card_tier: effectivePreviewTier,
@@ -141,6 +150,8 @@ export default function AdminPlayersPage() {
       id: p.id,
       name: p.name,
       nickname: p.nickname,
+      email: p.email ?? "",
+      resetPassword: false,
       avatar_url: p.avatar_url,
       position: p.position,
       special_tier: isSpecialTier(p.card_tier)
@@ -209,27 +220,71 @@ export default function AdminPlayersPage() {
     }));
   };
 
+  const trimmedEmail = form.email.trim().toLowerCase();
+  const existingEmail = editingPlayer?.email?.trim().toLowerCase() ?? "";
+  const isNewOrChangedEmail =
+    Boolean(trimmedEmail) && (!form.id || trimmedEmail !== existingEmail);
+  const willSendCredentials =
+    Boolean(trimmedEmail) && (isNewOrChangedEmail || form.resetPassword);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim() || !form.nickname.trim()) return;
+
+    if (!form.id && !trimmedEmail) {
+      setSaveError(
+        "Introduce el correo electrónico del jugador para enviarle su usuario y contraseña."
+      );
+      return;
+    }
+    if (trimmedEmail && !isValidEmail(trimmedEmail)) {
+      setSaveError(
+        "Introduce un correo electrónico válido (ej. jugador@gmail.com)."
+      );
+      return;
+    }
+
     setSaveError(null);
     setSaving(true);
-    const res = await upsertPlayer({
-      id: form.id,
-      name: form.name.trim(),
-      nickname: form.nickname.trim().toUpperCase(),
-      avatar_url: form.avatar_url,
-      position: form.position,
-      card_tier: effectivePreviewTier,
-      playstyles: form.playstyles,
-      pace: form.pace,
-      shooting: form.shooting,
-      passing: form.passing,
-      dribbling: form.dribbling,
-      defending: form.defending,
-      physical: form.physical,
-      performance_bonus: activeBonus,
-    });
+
+    let cardPngDataUrl: string | null = null;
+    if (willSendCredentials && exportCardRef.current) {
+      try {
+        const { toPng } = await import("html-to-image");
+        cardPngDataUrl = await toPng(exportCardRef.current, {
+          cacheBust: true,
+          pixelRatio: 2,
+          backgroundColor: "transparent",
+        });
+      } catch (err) {
+        console.warn("No se pudo exportar PNG de la carta para el correo:", err);
+      }
+    }
+
+    const res = await upsertPlayer(
+      {
+        id: form.id,
+        name: form.name.trim(),
+        nickname: form.nickname.trim().toUpperCase(),
+        email: trimmedEmail || null,
+        avatar_url: form.avatar_url,
+        position: form.position,
+        card_tier: effectivePreviewTier,
+        playstyles: form.playstyles,
+        pace: form.pace,
+        shooting: form.shooting,
+        passing: form.passing,
+        dribbling: form.dribbling,
+        defending: form.defending,
+        physical: form.physical,
+        performance_bonus: activeBonus,
+      },
+      {
+        generatePassword: willSendCredentials,
+        isPasswordReset: Boolean(form.id && form.resetPassword),
+        cardPngDataUrl,
+      }
+    );
     setSaving(false);
 
     if (!res.ok) {
@@ -237,13 +292,20 @@ export default function AdminPlayersPage() {
       return;
     }
 
-    const msg = form.id
-      ? `Jugador ${form.nickname.trim().toUpperCase()} actualizado.`
-      : `Jugador ${form.nickname.trim().toUpperCase()} creado.`;
+    const nick = form.nickname.trim().toUpperCase();
+    let msg = form.id
+      ? `Jugador ${nick} actualizado.`
+      : `Jugador ${nick} creado.`;
+    if (res.emailSent && trimmedEmail) {
+      msg = `${msg} Credenciales enviadas a ${trimmedEmail}.`;
+    } else if (res.emailWarning) {
+      msg = `${msg} (${res.emailWarning})`;
+    }
+
     setModalOpen(false);
     setForm(EMPTY_FORM);
     setToast(msg);
-    setTimeout(() => setToast(null), 2800);
+    setTimeout(() => setToast(null), 4000);
   };
 
   const handleDelete = (p: Player) => {
@@ -288,8 +350,8 @@ export default function AdminPlayersPage() {
             Plantilla de Jugadores ({players.length})
           </h1>
           <p className="text-xs text-gray-400">
-            Edita medias, fotos o rarezas directamente, o pulsa el botón{" "}
-            <strong className="text-amber-400">+</strong> para crear una nueva carta.
+            Al crear una carta con correo, se genera una contraseña aleatoria y
+            se le envía al jugador automáticamente.
           </p>
         </div>
       </div>
@@ -320,7 +382,7 @@ export default function AdminPlayersPage() {
           {players.map((p) => (
             <div
               key={p.id}
-              className="flex items-center justify-between rounded-2xl border border-[#1F2937] bg-[#111827] px-4 py-3 hover:border-amber-500/35 transition"
+              className="flex items-center justify-between rounded-2xl border border-[#1F2937] bg-[#111827] px-4 py-3 hover:border-amber-500/35 transition gap-2"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#090D16] border border-amber-500/30">
@@ -344,7 +406,7 @@ export default function AdminPlayersPage() {
                 </div>
 
                 <div className="truncate">
-                  <div className="font-bold text-base sm:text-sm text-white truncate">
+                  <div className="font-bold text-sm text-white truncate">
                     {p.nickname}{" "}
                     <span className="text-xs font-normal text-gray-400">
                       ({p.position})
@@ -352,6 +414,15 @@ export default function AdminPlayersPage() {
                   </div>
                   <div className="text-xs text-gray-500 truncate">
                     {p.name} · {CARD_TIER_LABELS[p.card_tier]}
+                  </div>
+                  <div className="text-[11px] truncate mt-0.5">
+                    {p.email ? (
+                      <span className="text-gray-400">{p.email}</span>
+                    ) : (
+                      <span className="text-amber-400 font-semibold">
+                        Sin correo de acceso
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -407,7 +478,9 @@ export default function AdminPlayersPage() {
                   {form.id ? "Editar Carta FUT" : "Nueva Carta FUT"}
                 </p>
                 <h2 className="font-fut text-2xl font-extrabold uppercase text-white">
-                  {form.id ? form.nickname || "Editar Jugador" : "Crear Jugador"}
+                  {form.id
+                    ? form.nickname || "Editar Jugador"
+                    : "Crear Jugador y Enviar Acceso"}
                 </h2>
               </div>
               <button
@@ -459,6 +532,54 @@ export default function AdminPlayersPage() {
                       className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white uppercase focus:border-amber-500 focus:outline-none"
                     />
                   </div>
+                </div>
+
+                {/* Account Email + Auto Random Password Info */}
+                <div className="rounded-2xl border border-[#1F2937] bg-[#111827]/70 p-3.5 space-y-2.5">
+                  <label className="text-xs font-semibold text-gray-200 flex items-center gap-1.5">
+                    <Mail size={14} className="text-amber-400" />
+                    Correo electrónico de acceso {!form.id && "*"}
+                  </label>
+                  <input
+                    type="email"
+                    required={!form.id}
+                    value={form.email}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, email: e.target.value }))
+                    }
+                    placeholder="correo.del.jugador@gmail.com"
+                    className="w-full rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2.5 text-base sm:text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                  />
+
+                  {form.id && existingEmail && trimmedEmail === existingEmail ? (
+                    <label className="flex items-start sm:items-center gap-2 text-xs text-gray-300 cursor-pointer pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={form.resetPassword}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            resetPassword: e.target.checked,
+                          }))
+                        }
+                        className="mt-0.5 sm:mt-0 h-4 w-4 rounded accent-amber-500 shrink-0"
+                      />
+                      <span>
+                        <KeyRound
+                          size={12}
+                          className="inline mr-1 text-amber-400 -mt-0.5"
+                        />
+                        Generar nueva contraseña aleatoria y reenviar acceso por
+                        correo
+                      </span>
+                    </label>
+                  ) : (
+                    <p className="text-[11px] text-gray-400">
+                      {trimmedEmail
+                        ? "Se generará una contraseña aleatoria automáticamente y recibirá un correo con su carta, usuario y contraseña."
+                        : "Añade su correo para enviarle automáticamente su usuario y una contraseña aleatoria."}
+                    </p>
+                  )}
                 </div>
 
                 {/* Position & Tier */}
@@ -519,7 +640,10 @@ export default function AdminPlayersPage() {
                   <div className="flex flex-wrap items-center gap-3">
                     <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#1F2937] bg-[#090D16] px-3.5 py-2 text-xs font-semibold text-gray-200 hover:border-amber-500/40 transition">
                       {processingPhoto ? (
-                        <Loader2 size={14} className="animate-spin text-amber-400" />
+                        <Loader2
+                          size={14}
+                          className="animate-spin text-amber-400"
+                        />
                       ) : (
                         <Upload size={14} className="text-amber-400" />
                       )}
@@ -649,15 +773,20 @@ export default function AdminPlayersPage() {
                     {saving ? (
                       <>
                         <Loader2 size={16} className="animate-spin" />
-                        Guardando...
+                        {willSendCredentials
+                          ? "Guardando y enviando correo..."
+                          : "Guardando..."}
                       </>
                     ) : form.id ? (
                       <>
-                        <Check size={16} /> Guardar Cambios
+                        <Check size={16} />{" "}
+                        {willSendCredentials
+                          ? "Guardar y Enviar Credenciales"
+                          : "Guardar Cambios"}
                       </>
                     ) : (
                       <>
-                        <Plus size={16} /> Crear Jugador
+                        <Plus size={16} /> Crear Carta y Enviar Acceso
                       </>
                     )}
                   </button>
@@ -670,6 +799,23 @@ export default function AdminPlayersPage() {
                   Vista Previa en Vivo
                 </span>
                 <FutCard player={previewPlayer} size="md" />
+                {/* Hidden full-res card for crisp PNG attachment in credentials email */}
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: "fixed",
+                    left: -9999,
+                    top: 0,
+                    pointerEvents: "none",
+                  }}
+                >
+                  <FutCard
+                    ref={exportCardRef}
+                    player={previewPlayer}
+                    size="lg"
+                    disableShimmer
+                  />
+                </div>
                 <p className="text-[11px] text-gray-400 text-center">
                   Media base:{" "}
                   <strong className="text-white">{previewBaseOverall}</strong>
@@ -686,7 +832,10 @@ export default function AdminPlayersPage() {
                       </strong>
                     </>
                   )}{" "}
-                  = <strong className="text-amber-400">{previewPlayer.overall}</strong>
+                  ={" "}
+                  <strong className="text-amber-400">
+                    {previewPlayer.overall}
+                  </strong>
                 </p>
               </div>
             </div>

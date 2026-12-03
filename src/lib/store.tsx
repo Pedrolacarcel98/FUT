@@ -99,8 +99,19 @@ interface FutStoreContextValue {
 
   // Players CRUD (Admin)
   upsertPlayer: (
-    player: Omit<Player, "id" | "overall" | "created_at"> & { id?: string }
-  ) => Promise<{ ok: boolean; error?: string; player?: Player }>;
+    player: Omit<Player, "id" | "overall" | "created_at"> & { id?: string },
+    options?: {
+      generatePassword?: boolean;
+      isPasswordReset?: boolean;
+      cardPngDataUrl?: string | null;
+    }
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    player?: Player;
+    emailSent?: boolean;
+    emailWarning?: string;
+  }>;
   deletePlayer: (playerId: string) => void;
 
   // Matches CRUD & workflow
@@ -687,8 +698,19 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
 
   const upsertPlayer = useCallback(
     async (
-      input: Omit<Player, "id" | "overall" | "created_at"> & { id?: string }
-    ): Promise<{ ok: boolean; error?: string; player?: Player }> => {
+      input: Omit<Player, "id" | "overall" | "created_at"> & { id?: string },
+      options?: {
+        generatePassword?: boolean;
+        isPasswordReset?: boolean;
+        cardPngDataUrl?: string | null;
+      }
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      player?: Player;
+      emailSent?: boolean;
+      emailWarning?: string;
+    }> => {
       const bonus = input.performance_bonus ?? 0;
       const overall = computeOverall(input, bonus);
       const resolvedTier = isSpecialTier(input.card_tier)
@@ -699,10 +721,16 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         ? state.players.find((p) => p.id === input.id)
         : undefined;
 
+      const normalizedEmail =
+        input.email !== undefined
+          ? input.email?.trim().toLowerCase() || null
+          : existing?.email ?? null;
+
       const candidate: Player = existing
         ? {
             ...existing,
             ...input,
+            email: normalizedEmail,
             card_tier: resolvedTier,
             id: existing.id,
             overall,
@@ -712,13 +740,19 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
             notify_emails: true,
             last_delta: 0,
             ...input,
+            email: normalizedEmail,
             card_tier: resolvedTier,
             id: input.id ?? generateId(),
             overall,
             created_at: new Date().toISOString(),
           };
 
-      const serverRes = await dbPost("upsertPlayer", { player: candidate });
+      const serverRes = await dbPost("upsertPlayer", {
+        player: candidate,
+        generatePassword: Boolean(options?.generatePassword),
+        isPasswordReset: Boolean(options?.isPasswordReset),
+        cardPngDataUrl: options?.cardPngDataUrl ?? null,
+      });
       if (!serverRes.ok && serverRes.configured !== false) {
         return {
           ok: false,
@@ -748,7 +782,15 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      return { ok: true, player: saved };
+      return {
+        ok: true,
+        player: saved,
+        emailSent: Boolean(serverRes.emailSent),
+        emailWarning:
+          typeof serverRes.emailWarning === "string"
+            ? serverRes.emailWarning
+            : undefined,
+      };
     },
     [state.players]
   );
