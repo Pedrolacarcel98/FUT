@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS match_waitlist (
 CREATE INDEX IF NOT EXISTS idx_match_waitlist_order
   ON match_waitlist (match_id, joined_at ASC, seq ASC);
 
+CREATE INDEX IF NOT EXISTS idx_match_waitlist_player_id
+  ON match_waitlist (player_id);
+
 ALTER TABLE match_waitlist ENABLE ROW LEVEL SECURITY;
 
 DO $$
@@ -354,3 +357,13 @@ BEGIN
   RETURN jsonb_build_object('ok', true, 'promoted', v_promoted);
 END;
 $$;
+
+-- 6. Restringir ejecución directa de RPCs SECURITY DEFINER solo a service_role (Next.js /api/db)
+REVOKE EXECUTE ON FUNCTION join_match_atomic(UUID, UUID, TEXT, BOOLEAN) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION leave_match_atomic(UUID, UUID, BOOLEAN) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION promote_waitlist_slots_atomic(UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION join_match_atomic(UUID, UUID, TEXT, BOOLEAN) TO service_role;
+GRANT EXECUTE ON FUNCTION leave_match_atomic(UUID, UUID, BOOLEAN) TO service_role;
+GRANT EXECUTE ON FUNCTION promote_waitlist_slots_atomic(UUID) TO service_role;
+
+NOTIFY pgrst, 'reload schema';
