@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS matches (
   team_b_color TEXT DEFAULT 'black',
   score_a INT DEFAULT 0,
   score_b INT DEFAULT 0,
+  guest_goals_a INT NOT NULL DEFAULT 0 CHECK (guest_goals_a >= 0),
+  guest_goals_b INT NOT NULL DEFAULT 0 CHECK (guest_goals_b >= 0),
   mvp_player_id UUID REFERENCES players(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -120,6 +122,38 @@ CREATE TABLE IF NOT EXISTS subscribers (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 8. Galería Histórica de Cartas Especiales (Foto Fija: IF/TOTW, TOTY/TOTS, ICON/Leyenda)
+CREATE TABLE IF NOT EXISTS special_cards (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  player_id UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  match_id UUID REFERENCES matches(id) ON DELETE SET NULL,
+  card_tier TEXT NOT NULL CHECK (card_tier IN ('totw', 'tots', 'icon')),
+  edition_label TEXT NOT NULL,
+  overall_snapshot INT NOT NULL CHECK (overall_snapshot BETWEEN 1 AND 99),
+  name_snapshot TEXT NOT NULL,
+  nickname_snapshot TEXT NOT NULL,
+  position_snapshot TEXT NOT NULL DEFAULT 'MED',
+  avatar_url_snapshot TEXT,
+  pace INT NOT NULL CHECK (pace BETWEEN 1 AND 99),
+  shooting INT NOT NULL CHECK (shooting BETWEEN 1 AND 99),
+  passing INT NOT NULL CHECK (passing BETWEEN 1 AND 99),
+  dribbling INT NOT NULL CHECK (dribbling BETWEEN 1 AND 99),
+  defending INT NOT NULL CHECK (defending BETWEEN 1 AND 99),
+  physical INT NOT NULL CHECK (physical BETWEEN 1 AND 99),
+  playstyles TEXT[] NOT NULL DEFAULT '{}',
+  reason TEXT,
+  awarded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_special_cards_awarded_at
+  ON special_cards (awarded_at DESC);
+CREATE INDEX IF NOT EXISTS idx_special_cards_player_id
+  ON special_cards (player_id);
+CREATE INDEX IF NOT EXISTS idx_special_cards_match_id
+  ON special_cards (match_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_special_cards_match_player_tier
+  ON special_cards (match_id, player_id, card_tier)
+  WHERE match_id IS NOT NULL;
+
 -- Habilitar RLS
 ALTER TABLE players ENABLE ROW LEVEL SECURITY;
 ALTER TABLE matches ENABLE ROW LEVEL SECURITY;
@@ -129,6 +163,7 @@ ALTER TABLE match_votes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE match_ratings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE player_rating_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE subscribers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE special_cards ENABLE ROW LEVEL SECURITY;
 
 -- Lectura pública
 CREATE POLICY "Public read players" ON players FOR SELECT USING (true);
@@ -138,6 +173,7 @@ CREATE POLICY "Public read match_waitlist" ON match_waitlist FOR SELECT USING (t
 CREATE POLICY "Public read match_votes" ON match_votes FOR SELECT USING (true);
 CREATE POLICY "Public read match_ratings" ON match_ratings FOR SELECT USING (true);
 CREATE POLICY "Public read rating_history" ON player_rating_history FOR SELECT USING (true);
+CREATE POLICY "Public read special_cards" ON special_cards FOR SELECT USING (true);
 
 -- Registro y actualización de perfil propio
 CREATE POLICY "Users insert own player" ON players FOR INSERT WITH CHECK (auth.uid() = user_id);
@@ -151,6 +187,8 @@ CREATE POLICY "Public insert subscribers" ON subscribers FOR INSERT WITH CHECK (
 -- Migraciones idempotentes y permisos para service_role (Next.js API Routes)
 ALTER TABLE players ADD COLUMN IF NOT EXISTS password TEXT;
 ALTER TABLE player_rating_history ADD COLUMN IF NOT EXISTS reason TEXT;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS guest_goals_a INT NOT NULL DEFAULT 0 CHECK (guest_goals_a >= 0);
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS guest_goals_b INT NOT NULL DEFAULT 0 CHECK (guest_goals_b >= 0);
 ALTER TABLE players DROP CONSTRAINT IF EXISTS players_performance_bonus_check;
 ALTER TABLE players ADD CONSTRAINT players_performance_bonus_check CHECK (performance_bonus BETWEEN -15 AND 25);
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;

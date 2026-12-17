@@ -394,6 +394,14 @@ export default function HomePage() {
                       <div className="font-fut text-lg sm:text-2xl font-extrabold uppercase text-white break-words leading-tight">
                         {match.team_a_name}
                       </div>
+                      {(match.guest_goals_a ?? 0) > 0 && (
+                        <div className="text-[11px] font-semibold text-amber-300/90 mt-0.5">
+                          Gatos ⚽{" "}
+                          {(match.guest_goals_a ?? 0) > 1
+                            ? `x${match.guest_goals_a}`
+                            : ""}
+                        </div>
+                      )}
                     </div>
                     <div className="rounded-xl bg-[#111827] border border-amber-500/35 px-3.5 sm:px-5 py-1.5 font-fut text-2xl sm:text-4xl font-extrabold text-amber-400 whitespace-nowrap shrink-0">
                       {match.score_a} - {match.score_b}
@@ -402,6 +410,15 @@ export default function HomePage() {
                       <div className="font-fut text-lg sm:text-2xl font-extrabold uppercase text-white break-words leading-tight">
                         {match.team_b_name}
                       </div>
+                      {(match.guest_goals_b ?? 0) > 0 && (
+                        <div className="text-[11px] font-semibold text-amber-300/90 mt-0.5">
+                          ⚽{" "}
+                          {(match.guest_goals_b ?? 0) > 1
+                            ? `x${match.guest_goals_b} `
+                            : ""}
+                          Gatos
+                        </div>
+                      )}
                     </div>
                   </div>
 

@@ -134,6 +134,8 @@ export interface Match {
   team_b_color?: TeamColorId;
   score_a: number;
   score_b: number;
+  guest_goals_a?: number;
+  guest_goals_b?: number;
   mvp_player_id: string | null;
   created_at: string;
 }
@@ -194,6 +196,53 @@ export interface Subscriber {
   player_id: string | null;
   is_active: boolean;
   created_at: string;
+}
+
+export type SpecialCardTier = "totw" | "tots" | "icon";
+
+export interface SpecialCardRecord {
+  id: string;
+  player_id: string;
+  match_id: string | null;
+  card_tier: SpecialCardTier;
+  edition_label: string;
+  overall_snapshot: number;
+  name_snapshot: string;
+  nickname_snapshot: string;
+  position_snapshot: Position;
+  avatar_url_snapshot: string | null;
+  pace: number;
+  shooting: number;
+  passing: number;
+  dribbling: number;
+  defending: number;
+  physical: number;
+  playstyles: PlayStyleId[];
+  reason: string | null;
+  awarded_at: string;
+}
+
+export function specialCardToPlayer(card: SpecialCardRecord): Player {
+  const baseOverall = computeOverall(card, 0);
+  return {
+    id: `special-${card.id}`,
+    name: card.name_snapshot,
+    nickname: card.nickname_snapshot,
+    avatar_url: card.avatar_url_snapshot,
+    position: card.position_snapshot,
+    card_tier: card.card_tier,
+    playstyles: card.playstyles ?? [],
+    pace: card.pace,
+    shooting: card.shooting,
+    passing: card.passing,
+    dribbling: card.dribbling,
+    defending: card.defending,
+    physical: card.physical,
+    base_overall: baseOverall,
+    performance_bonus: card.overall_snapshot - baseOverall,
+    overall: card.overall_snapshot,
+    created_at: card.awarded_at,
+  };
 }
 
 export interface PlayerCareerStats {

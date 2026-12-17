@@ -152,6 +152,7 @@ export async function GET() {
       votesRes,
       historyRes,
       subscribersRes,
+      specialCardsRes,
     ] = await Promise.all([
       supabase.from("players").select("*").order("created_at", { ascending: false }),
       supabase.from("matches").select("*").order("match_date", { ascending: false }),
@@ -170,6 +171,10 @@ export async function GET() {
         .from("subscribers")
         .select("*")
         .order("created_at", { ascending: false }),
+      supabase
+        .from("special_cards")
+        .select("*")
+        .order("awarded_at", { ascending: false }),
     ]);
 
     const firstError =
@@ -182,6 +187,13 @@ export async function GET() {
       (waitlistRes.error &&
       !isMissingRelationOrRpc(waitlistRes.error.message, waitlistRes.error.code)
         ? waitlistRes.error
+        : null) ||
+      (specialCardsRes.error &&
+      !isMissingRelationOrRpc(
+        specialCardsRes.error.message,
+        specialCardsRes.error.code
+      )
+        ? specialCardsRes.error
         : null);
 
     if (firstError) {
@@ -209,6 +221,7 @@ export async function GET() {
         votes: votesRes.data ?? [],
         ratingHistory: historyRes.data ?? [],
         subscribers: subscribersRes.data ?? [],
+        specialCards: specialCardsRes.error ? [] : (specialCardsRes.data ?? []),
       },
     });
   } catch (err) {
@@ -428,6 +441,59 @@ export async function POST(req: Request) {
           );
         }
 
+        // If Admin grants a special tier (TOTS/ICON) manually, archive a snapshot in special_cards if none exists yet
+        let createdSpecialCard: Record<string, unknown> | null = null;
+        if (p.card_tier === "tots" || p.card_tier === "icon") {
+          try {
+            const { data: existingSpecial } = await supabase
+              .from("special_cards")
+              .select("id")
+              .eq("player_id", p.id)
+              .eq("card_tier", p.card_tier)
+              .limit(1)
+              .maybeSingle();
+
+            if (!existingSpecial) {
+              const overall = computeOverall(p, p.performance_bonus ?? 0);
+              const editionLabel =
+                p.card_tier === "icon" ? "Leyenda · ICON" : "TOTY / TOTS";
+              const reason =
+                p.card_tier === "icon"
+                  ? "Carta Leyenda / ICON del club"
+                  : "Carta TOTY / TOTS del club";
+              const { data: insertedCard } = await supabase
+                .from("special_cards")
+                .insert({
+                  player_id: p.id,
+                  match_id: null,
+                  card_tier: p.card_tier,
+                  edition_label: editionLabel,
+                  overall_snapshot: overall,
+                  name_snapshot: p.name,
+                  nickname_snapshot: p.nickname,
+                  position_snapshot: p.position,
+                  avatar_url_snapshot: avatarUrl,
+                  pace: p.pace,
+                  shooting: p.shooting,
+                  passing: p.passing,
+                  dribbling: p.dribbling,
+                  defending: p.defending,
+                  physical: p.physical,
+                  playstyles: p.playstyles ?? [],
+                  reason,
+                  awarded_at: new Date().toISOString(),
+                })
+                .select("*")
+                .maybeSingle();
+              if (insertedCard) {
+                createdSpecialCard = insertedCard as Record<string, unknown>;
+              }
+            }
+          } catch {
+            // Non-blocking if special_cards table isn't migrated yet
+          }
+        }
+
         let emailSent = false;
         let emailWarning: string | undefined;
         if (plainPassword && normalizedEmail) {
@@ -466,6 +532,7 @@ export async function POST(req: Request) {
           credentialsGenerated: Boolean(plainPassword),
           emailSent,
           emailWarning,
+          createdSpecialCard,
         });
       }
 
@@ -797,30 +864,41 @@ export async function POST(req: Request) {
             .eq("match_id", u.match_id)
             .eq("player_id", u.player_id);
         }
-        // Recalculate team scores when players with goals switch sides
+        // Recalculate team scores when players with goals switch sides (preserving guest goals)
         for (const mid of touchedMatchIds) {
-          const { data: mps } = await supabase
-            .from("match_players")
-            .select("team, goals")
-            .eq("match_id", mid);
+          const [{ data: mps }, { data: mRow }] = await Promise.all([
+            supabase
+              .from("match_players")
+              .select("team, goals")
+              .eq("match_id", mid),
+            supabase
+              .from("matches")
+              .select("guest_goals_a, guest_goals_b")
+              .eq("id", mid)
+              .maybeSingle(),
+          ]);
           if (mps) {
-            const totalGoals = mps.reduce(
+            const guestA = Math.max(0, Number(mRow?.guest_goals_a ?? 0));
+            const guestB = Math.max(0, Number(mRow?.guest_goals_b ?? 0));
+            const totalPlayerGoals = mps.reduce(
               (acc: number, r: { goals?: number }) => acc + (r.goals ?? 0),
               0
             );
-            if (totalGoals > 0) {
-              const scoreA = mps
-                .filter((r: { team?: string }) => r.team === "A")
-                .reduce(
-                  (acc: number, r: { goals?: number }) => acc + (r.goals ?? 0),
-                  0
-                );
-              const scoreB = mps
-                .filter((r: { team?: string }) => r.team === "B")
-                .reduce(
-                  (acc: number, r: { goals?: number }) => acc + (r.goals ?? 0),
-                  0
-                );
+            if (totalPlayerGoals > 0 || guestA > 0 || guestB > 0) {
+              const scoreA =
+                mps
+                  .filter((r: { team?: string }) => r.team === "A")
+                  .reduce(
+                    (acc: number, r: { goals?: number }) => acc + (r.goals ?? 0),
+                    0
+                  ) + guestA;
+              const scoreB =
+                mps
+                  .filter((r: { team?: string }) => r.team === "B")
+                  .reduce(
+                    (acc: number, r: { goals?: number }) => acc + (r.goals ?? 0),
+                    0
+                  ) + guestB;
               await supabase
                 .from("matches")
                 .update({ score_a: scoreA, score_b: scoreB })
@@ -893,6 +971,12 @@ export async function POST(req: Request) {
           score_a: payload.scoreA,
           score_b: payload.scoreB,
         };
+        if (typeof payload.guestGoalsA === "number") {
+          updateMatchRow.guest_goals_a = Math.max(0, Math.floor(payload.guestGoalsA));
+        }
+        if (typeof payload.guestGoalsB === "number") {
+          updateMatchRow.guest_goals_b = Math.max(0, Math.floor(payload.guestGoalsB));
+        }
         if (payload.markPlayed === true) {
           updateMatchRow.status = "voting_open";
         }
@@ -988,7 +1072,71 @@ export async function POST(req: Request) {
           );
         }
 
-        return NextResponse.json({ ok: true });
+        const newSpecialCards = (payload.specialCards ?? []) as Record<
+          string,
+          unknown
+        >[];
+        const savedSpecialCards: Record<string, unknown>[] = [];
+        if (newSpecialCards.length > 0) {
+          for (const sc of newSpecialCards) {
+            try {
+              const matchIdVal =
+                typeof sc.match_id === "string" && sc.match_id ? sc.match_id : null;
+              const playerIdVal = String(sc.player_id);
+              const tierVal = String(sc.card_tier);
+              if (matchIdVal) {
+                const { data: existing } = await supabase
+                  .from("special_cards")
+                  .select("*")
+                  .eq("match_id", matchIdVal)
+                  .eq("player_id", playerIdVal)
+                  .eq("card_tier", tierVal)
+                  .maybeSingle();
+                if (existing) {
+                  savedSpecialCards.push(existing as Record<string, unknown>);
+                  continue;
+                }
+              }
+              const { data: inserted } = await supabase
+                .from("special_cards")
+                .insert({
+                  player_id: playerIdVal,
+                  match_id: matchIdVal,
+                  card_tier: tierVal,
+                  edition_label: String(sc.edition_label ?? "IF"),
+                  overall_snapshot: Number(sc.overall_snapshot ?? 70),
+                  name_snapshot: String(sc.name_snapshot ?? ""),
+                  nickname_snapshot: String(sc.nickname_snapshot ?? ""),
+                  position_snapshot: String(sc.position_snapshot ?? "MED"),
+                  avatar_url_snapshot:
+                    typeof sc.avatar_url_snapshot === "string"
+                      ? sc.avatar_url_snapshot
+                      : null,
+                  pace: Number(sc.pace ?? 70),
+                  shooting: Number(sc.shooting ?? 70),
+                  passing: Number(sc.passing ?? 70),
+                  dribbling: Number(sc.dribbling ?? 70),
+                  defending: Number(sc.defending ?? 70),
+                  physical: Number(sc.physical ?? 70),
+                  playstyles: Array.isArray(sc.playstyles) ? sc.playstyles : [],
+                  reason: typeof sc.reason === "string" ? sc.reason : null,
+                  awarded_at:
+                    typeof sc.awarded_at === "string"
+                      ? sc.awarded_at
+                      : new Date().toISOString(),
+                })
+                .select("*")
+                .maybeSingle();
+              if (inserted) {
+                savedSpecialCards.push(inserted as Record<string, unknown>);
+              }
+            } catch {
+              // Non-blocking if special_cards table isn't migrated yet
+            }
+          }
+        }
+
+        return NextResponse.json({ ok: true, specialCards: savedSpecialCards });
       }
 
       default:

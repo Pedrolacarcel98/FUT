@@ -79,6 +79,8 @@ export default function AdminMatchControlPage() {
 
   const [goalsMap, setGoalsMap] = useState<Record<string, number>>({});
   const [assistsMap, setAssistsMap] = useState<Record<string, number>>({});
+  const [guestGoalsA, setGuestGoalsA] = useState(0);
+  const [guestGoalsB, setGuestGoalsB] = useState(0);
   const [promoteTotw, setPromoteTotw] = useState(true);
   const [finishing, setFinishing] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
@@ -119,6 +121,8 @@ export default function AdminMatchControlPage() {
       setEditTeamBName(match.team_b_name);
       setEditTeamAColor(match.team_a_color ?? "white");
       setEditTeamBColor(match.team_b_color ?? "black");
+      setGuestGoalsA(Math.max(0, match.guest_goals_a ?? 0));
+      setGuestGoalsB(Math.max(0, match.guest_goals_b ?? 0));
     }
   }, [match]);
 
@@ -174,14 +178,12 @@ export default function AdminMatchControlPage() {
       ) / 10
     : 0;
 
-  const scoreA = teamA.reduce(
-    (sum, r) => sum + (goalsMap[r.player_id] ?? r.goals),
-    0
-  );
-  const scoreB = teamB.reduce(
-    (sum, r) => sum + (goalsMap[r.player_id] ?? r.goals),
-    0
-  );
+  const scoreA =
+    teamA.reduce((sum, r) => sum + (goalsMap[r.player_id] ?? r.goals), 0) +
+    guestGoalsA;
+  const scoreB =
+    teamB.reduce((sum, r) => sum + (goalsMap[r.player_id] ?? r.goals), 0) +
+    guestGoalsB;
 
   const adjustGoal = (playerId: string, delta: number) => {
     setGoalsMap((prev) => ({
@@ -214,9 +216,17 @@ export default function AdminMatchControlPage() {
   };
 
   const handleSaveScores = () => {
-    updateMatchScoreAndGoals(match.id, scoreA, scoreB, goalsMap, assistsMap);
+    updateMatchScoreAndGoals(
+      match.id,
+      scoreA,
+      scoreB,
+      goalsMap,
+      assistsMap,
+      guestGoalsA,
+      guestGoalsB
+    );
     flashNotice(
-      "Marcador, goles y asistencias guardados. Estadísticas y Estado de Forma actualizados."
+      "Marcador, goles, asistencias y goles de gatos guardados. Estadísticas y Estado de Forma actualizados."
     );
   };
 
@@ -230,6 +240,8 @@ export default function AdminMatchControlPage() {
         scoreB,
         playerGoals: goalsMap,
         playerAssists: assistsMap,
+        guestGoalsA,
+        guestGoalsB,
       },
     });
     setFinishing(false);
@@ -651,6 +663,9 @@ export default function AdminMatchControlPage() {
             color: TEAM_COLORS[match.team_a_color ?? "white"],
             avg: avgA,
             list: teamA,
+            guestGoals: guestGoalsA,
+            adjustGuestGoals: (delta: number) =>
+              setGuestGoalsA((prev) => Math.max(0, prev + delta)),
           },
           {
             side: "B" as const,
@@ -659,6 +674,9 @@ export default function AdminMatchControlPage() {
             color: TEAM_COLORS[match.team_b_color ?? "black"],
             avg: avgB,
             list: teamB,
+            guestGoals: guestGoalsB,
+            adjustGuestGoals: (delta: number) =>
+              setGuestGoalsB((prev) => Math.max(0, prev + delta)),
           },
         ].map((team) => (
           <div
@@ -827,6 +845,39 @@ export default function AdminMatchControlPage() {
                   Sin jugadores en {team.name}.
                 </p>
               )}
+
+              {/* Goles de gatos (invitados sin carta) */}
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                    <span>🐱 Goles de gatos</span>
+                  </div>
+                  <div className="text-[10px] text-gray-400">
+                    Suma total de goles de invitados sin carta (suman al marcador)
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-label={`Restar gol de gatos en ${team.name}`}
+                    onClick={() => team.adjustGuestGoals(-1)}
+                    className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#090D16] border border-[#1F2937] text-gray-300 hover:border-amber-500/40 hover:text-amber-400 active:scale-95 transition"
+                  >
+                    <Minus size={14} />
+                  </button>
+                  <span className="font-fut text-xl font-extrabold text-amber-300 w-6 text-center">
+                    {team.guestGoals}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Sumar gol de gatos en ${team.name}`}
+                    onClick={() => team.adjustGuestGoals(1)}
+                    className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#090D16] border border-[#1F2937] text-gray-300 hover:border-emerald-500/40 hover:text-emerald-400 active:scale-95 transition"
+                  >
+                    <Plus size={14} />
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         ))}

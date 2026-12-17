@@ -33,12 +33,18 @@ interface PlayerCardModalProps {
   player: Player | null;
   stats: PlayerCareerStats | null;
   onClose: () => void;
+  editionContext?: {
+    label: string;
+    reason?: string | null;
+    awardedAt?: string | null;
+  } | null;
 }
 
 export function PlayerCardModal({
   player,
   stats,
   onClose,
+  editionContext = null,
 }: PlayerCardModalProps) {
   const { getPlayerBonusBreakdown } = useFutStore();
   const exportCardRef = useRef<HTMLDivElement>(null);
@@ -81,7 +87,10 @@ export function PlayerCardModal({
         backgroundColor: "transparent",
       });
       const link = document.createElement("a");
-      link.download = `FUT-${player.nickname.toLowerCase().replace(/\s+/g, "-")}.png`;
+      const suffix = editionContext
+        ? `-${editionContext.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`
+        : "";
+      link.download = `FUT-${player.nickname.toLowerCase().replace(/\s+/g, "-")}${suffix}.png`;
       link.href = dataUrl;
       link.click();
       setDownloaded(true);
@@ -93,9 +102,10 @@ export function PlayerCardModal({
     }
   };
 
-  const bonus = player ? getPlayerBonusBreakdown(player.id) : null;
+  const bonus =
+    player && !editionContext ? getPlayerBonusBreakdown(player.id) : null;
   const baseOverall = player?.base_overall ?? player?.overall ?? 0;
-  const delta = player?.last_delta ?? 0;
+  const delta = editionContext ? 0 : (player?.last_delta ?? 0);
 
   return (
     <AnimatePresence>
@@ -126,10 +136,18 @@ export function PlayerCardModal({
 
             {/* Header */}
             <div className="mb-3 pr-10">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-block rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-amber-400">
-                  {CARD_TIER_LABELS[player.card_tier]}
+                  {editionContext?.label ?? CARD_TIER_LABELS[player.card_tier]}
                 </span>
+                {editionContext?.awardedAt && (
+                  <span className="inline-block rounded-full bg-[#090D16] border border-[#1F2937] px-2.5 py-0.5 text-[11px] font-medium text-gray-300">
+                    {new Date(editionContext.awardedAt).toLocaleDateString(
+                      "es-ES",
+                      { day: "numeric", month: "short", year: "numeric" }
+                    )}
+                  </span>
+                )}
                 {delta !== 0 && (
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${delta > 0
@@ -150,7 +168,9 @@ export function PlayerCardModal({
                 {player.name}
               </h2>
               <p className="text-xs text-gray-400">
-                Mueve el cursor o desliza sobre la carta para ver el efecto 3D
+                {editionContext?.reason
+                  ? editionContext.reason
+                  : "Mueve el cursor o desliza sobre la carta para ver el efecto 3D"}
               </p>
             </div>
 

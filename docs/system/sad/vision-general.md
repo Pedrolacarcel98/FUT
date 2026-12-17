@@ -14,7 +14,7 @@ Todos los niveles inferiores (`SSRS`, `SSD`, `SWDD`) se organizan estrictamente 
 | **UI Compartida** | `ui-fut` | Renderizado de cartas FUT, modal interactivo 3D + exportación PNG, navegación inferior y banner PWA | `src/components/` |
 | **Dominio y Estado** | `core-domain` | Store cliente (`FutStoreProvider`), cálculo de estado de forma, progresión post-partido, balanceador de equipos, fases de partido y reescalado de fotos | `src/lib/` + `src/types/fut.ts` |
 | **Backend BFF** | `api-backend` | Route Handlers de Next.js (`/api/db`, `/api/notifications/send`, `/api/cron/keep-alive`), cliente Supabase servidor y servicio Nodemailer | `src/app/api/` + `src/lib/supabase/` + `src/lib/mailer.ts` |
-| **Persistencia** | `db-supabase` | Esquema relacional PostgreSQL (8 tablas + 3 RPCs transaccionales), políticas RLS y bucket público de avatares | `supabase/schema.sql` + `supabase/migrations/` + Supabase Storage |
+| **Persistencia** | `db-supabase` | Esquema relacional PostgreSQL (9 tablas incluyendo `special_cards` + 4 RPCs transaccionales), políticas RLS y bucket público de avatares | `supabase/schema.sql` + `supabase/migrations/` + Supabase Storage |
 
 ## Diagrama de arquitectura
 
@@ -61,9 +61,9 @@ flowchart TB
 ```
 
 ## Roles del sistema
-- **Visitante anónimo:** consulta convocatorias abiertas, álbum de cartas y rankings/historial.
+- **Visitante anónimo:** consulta convocatorias abiertas, álbum de cartas, 6 rankings completos (con modal «Ver más» para toda la plantilla), galería histórica de cartas especiales (`special_cards`: IF/TOTW, TOTY/TOTS, Leyenda) e historial de partidos.
 - **Jugador registrado:** gestiona su perfil y foto, se apunta por estricto orden de llegada a cualquier equipo (hasta alcanzar el cupo global `max_players`; a partir de ahí entra automáticamente en `match_waitlist` con timestamp de servidor `HH:mm:ss` y autopromoción + email si queda vacante), cambia de equipo o se desapunta antes del inicio, y emite voto MVP (sin autovoto) durante la ventana de 7 días tras el inicio del partido.
-- **Administrador:** crea/edita/elimina jugadores y cartas (medias 1–99, rarezas especiales y envío automático de correo con usuario + contraseña aleatoria al dar de alta o regenerar acceso), crea convocatorias abiertas o partidos ya jugados (con votaciones abiertas), gestiona equipos y sustituciones 1x1 (`Titular ↔ Reserva` respetando siempre `max_players`) en cualquier fase desde móvil, registra goles/asistencias y es el único que cierra manualmente los partidos para archivarlos en Rankings.
+- **Administrador:** crea/edita/elimina jugadores y cartas (medias 1–99, rarezas especiales con archivado en `special_cards` y envío automático de correo con usuario + contraseña aleatoria al dar de alta o regenerar acceso), crea convocatorias abiertas o partidos ya jugados (con votaciones abiertas), gestiona equipos y sustituciones 1x1 (`Titular ↔ Reserva` respetando siempre `max_players`) en cualquier fase desde móvil, registra goles/asistencias y goles de invitados sin carta («goles de gatos», `guest_goals_a`/`b`), y es el único que cierra manualmente los partidos para archivarlos en Rankings y generar el snapshot histórico de la carta IF.
 
 ## Decisiones y deuda técnica conocida
 - **Progresión y estado de forma:** documentado en [`ADR-001`](../../decisions/ADR-001-progresion-y-bonus-rendimiento.md).

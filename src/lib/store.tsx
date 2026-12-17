@@ -21,6 +21,7 @@ import {
   type PlayerCareerStats,
   type PlayerRatingHistory,
   type Position,
+  type SpecialCardRecord,
   type Subscriber,
   type TeamColorId,
 } from "@/types/fut";
@@ -54,6 +55,7 @@ interface PersistedState {
   ratings: MatchRating[];
   ratingHistory: PlayerRatingHistory[];
   subscribers: Subscriber[];
+  specialCards: SpecialCardRecord[];
 }
 
 interface FutStoreContextValue {
@@ -66,6 +68,7 @@ interface FutStoreContextValue {
   ratings: MatchRating[];
   ratingHistory: PlayerRatingHistory[];
   subscribers: Subscriber[];
+  specialCards: SpecialCardRecord[];
   isAdmin: boolean;
   currentPlayer: Player | null;
   voterFingerprint: string;
@@ -182,7 +185,9 @@ interface FutStoreContextValue {
     scoreA: number,
     scoreB: number,
     playerGoals: Record<string, number>,
-    playerAssists?: Record<string, number>
+    playerAssists?: Record<string, number>,
+    guestGoalsA?: number,
+    guestGoalsB?: number
   ) => void;
   openMatchVoting: (matchId: string) => void;
   closeMatchVotingAndFinish: (
@@ -195,6 +200,8 @@ interface FutStoreContextValue {
         scoreB: number;
         playerGoals: Record<string, number>;
         playerAssists?: Record<string, number>;
+        guestGoalsA?: number;
+        guestGoalsB?: number;
       };
     }
   ) => Promise<{
@@ -313,6 +320,7 @@ const DEFAULT_STATE: PersistedState = {
   ratings: [],
   ratingHistory: [],
   subscribers: [],
+  specialCards: [],
 };
 
 export function FutStoreProvider({ children }: { children: React.ReactNode }) {
@@ -336,6 +344,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
           ratings: [],
           ratingHistory: json.data.ratingHistory ?? [],
           subscribers: json.data.subscribers ?? [],
+          specialCards: json.data.specialCards ?? [],
         });
         return true;
       }
@@ -380,6 +389,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
                 ratings: parsed.ratings ?? [],
                 ratingHistory: parsed.ratingHistory ?? [],
                 subscribers: parsed.subscribers ?? [],
+                specialCards: parsed.specialCards ?? [],
               });
             }
           }
@@ -772,6 +782,12 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         avatar_url: finalAvatarUrl,
       };
 
+      const createdSpecialCard =
+        serverRes.createdSpecialCard &&
+        typeof serverRes.createdSpecialCard === "object"
+          ? (serverRes.createdSpecialCard as SpecialCardRecord)
+          : null;
+
       setState((prev) => {
         const existsNow = prev.players.some((p) => p.id === saved.id);
         return {
@@ -779,6 +795,14 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
           players: existsNow
             ? prev.players.map((p) => (p.id === saved.id ? saved : p))
             : [saved, ...prev.players],
+          specialCards: createdSpecialCard
+            ? [
+                createdSpecialCard,
+                ...prev.specialCards.filter(
+                  (sc) => sc.id !== createdSpecialCard.id
+                ),
+              ]
+            : prev.specialCards,
         };
       });
 
@@ -812,6 +836,9 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         ),
         ratingHistory: prev.ratingHistory.filter(
           (h) => h.player_id !== playerId
+        ),
+        specialCards: prev.specialCards.filter(
+          (sc) => sc.player_id !== playerId
         ),
       }));
       void dbPost("deletePlayer", { playerId });
@@ -1437,22 +1464,23 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         );
         const matchMps = nextMatchPlayers.filter((mp) => mp.match_id === matchId);
         const totalGoals = matchMps.reduce((acc, r) => acc + r.goals, 0);
-        const nextMatches =
-          totalGoals > 0
-            ? prev.matches.map((m) =>
-                m.id === matchId
-                  ? {
-                      ...m,
-                      score_a: matchMps
-                        .filter((r) => r.team === "A")
-                        .reduce((acc, r) => acc + r.goals, 0),
-                      score_b: matchMps
-                        .filter((r) => r.team === "B")
-                        .reduce((acc, r) => acc + r.goals, 0),
-                    }
-                  : m
-              )
-            : prev.matches;
+        const nextMatches = prev.matches.map((m) => {
+          if (m.id !== matchId) return m;
+          const guestA = Math.max(0, m.guest_goals_a ?? 0);
+          const guestB = Math.max(0, m.guest_goals_b ?? 0);
+          if (totalGoals <= 0 && guestA <= 0 && guestB <= 0) return m;
+          return {
+            ...m,
+            score_a:
+              matchMps
+                .filter((r) => r.team === "A")
+                .reduce((acc, r) => acc + r.goals, 0) + guestA,
+            score_b:
+              matchMps
+                .filter((r) => r.team === "B")
+                .reduce((acc, r) => acc + r.goals, 0) + guestB,
+          };
+        });
         return {
           ...prev,
           matches: nextMatches,
@@ -1472,7 +1500,9 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       scoreA: number,
       scoreB: number,
       playerGoals: Record<string, number>,
-      playerAssists?: Record<string, number>
+      playerAssists?: Record<string, number>,
+      guestGoalsA?: number,
+      guestGoalsB?: number
     ) => {
       let shouldMarkPlayed = false;
       setState((prev) => ({
@@ -1487,6 +1517,14 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
             ...m,
             score_a: scoreA,
             score_b: scoreB,
+            guest_goals_a:
+              typeof guestGoalsA === "number"
+                ? Math.max(0, Math.floor(guestGoalsA))
+                : (m.guest_goals_a ?? 0),
+            guest_goals_b:
+              typeof guestGoalsB === "number"
+                ? Math.max(0, Math.floor(guestGoalsB))
+                : (m.guest_goals_b ?? 0),
             status: playedNow ? "voting_open" : m.status,
           };
         }),
@@ -1515,6 +1553,14 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         matchId,
         scoreA,
         scoreB,
+        guestGoalsA:
+          typeof guestGoalsA === "number"
+            ? Math.max(0, Math.floor(guestGoalsA))
+            : undefined,
+        guestGoalsB:
+          typeof guestGoalsB === "number"
+            ? Math.max(0, Math.floor(guestGoalsB))
+            : undefined,
         playerGoals,
         playerAssists: playerAssists ?? {},
         markPlayed,
@@ -1543,6 +1589,8 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
           scoreB: number;
           playerGoals: Record<string, number>;
           playerAssists?: Record<string, number>;
+          guestGoalsA?: number;
+          guestGoalsB?: number;
         };
       }
     ) => {
@@ -1631,6 +1679,14 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
           matchId,
           scoreA: sg.scoreA,
           scoreB: sg.scoreB,
+          guestGoalsA:
+            typeof sg.guestGoalsA === "number"
+              ? Math.max(0, Math.floor(sg.guestGoalsA))
+              : undefined,
+          guestGoalsB:
+            typeof sg.guestGoalsB === "number"
+              ? Math.max(0, Math.floor(sg.guestGoalsB))
+              : undefined,
           playerGoals: sg.playerGoals,
           playerAssists: sg.playerAssists ?? {},
         });
@@ -1646,11 +1702,91 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      // Build immutable special_cards snapshots for this match closure (MVP IF + any newly unlocked TOTS/ICON)
+      const targetMatch = state.matches.find((m) => m.id === matchId);
+      const finishedBefore = state.matches.filter(
+        (m) => m.status === "finished" && m.id !== matchId
+      ).length;
+      const jornadaNum = finishedBefore + 1;
+      const finalScoreA = sg ? sg.scoreA : (targetMatch?.score_a ?? 0);
+      const finalScoreB = sg ? sg.scoreB : (targetMatch?.score_b ?? 0);
+      const matchSummaryLabel = targetMatch
+        ? `${targetMatch.location} (${targetMatch.team_a_name} ${finalScoreA}-${finalScoreB} ${targetMatch.team_b_name})`
+        : "Partido del club";
+      const awardedAt = targetMatch?.match_date ?? new Date().toISOString();
+
+      const newSpecialCards: SpecialCardRecord[] = [];
+      const updatedById = new Map(updatedPlayers.map((p) => [p.id, p]));
+      const prevById = new Map(enrichedPlayers.map((p) => [p.id, p]));
+
+      if (winnerId && options.promoteMvpToTotw) {
+        const winnerPlayer = updatedById.get(winnerId);
+        if (winnerPlayer) {
+          newSpecialCards.push({
+            id: generateId(),
+            player_id: winnerPlayer.id,
+            match_id: matchId,
+            card_tier: "totw",
+            edition_label: `IF · Jornada ${jornadaNum}`,
+            overall_snapshot: winnerPlayer.overall,
+            name_snapshot: winnerPlayer.name,
+            nickname_snapshot: winnerPlayer.nickname,
+            position_snapshot: winnerPlayer.position,
+            avatar_url_snapshot: winnerPlayer.avatar_url,
+            pace: winnerPlayer.pace,
+            shooting: winnerPlayer.shooting,
+            passing: winnerPlayer.passing,
+            dribbling: winnerPlayer.dribbling,
+            defending: winnerPlayer.defending,
+            physical: winnerPlayer.physical,
+            playstyles: winnerPlayer.playstyles ?? [],
+            reason: `MVP · ${matchSummaryLabel}`,
+            awarded_at: awardedAt,
+          });
+        }
+      }
+
+      for (const up of updatedPlayers) {
+        const prevP = prevById.get(up.id);
+        if (
+          (up.card_tier === "tots" || up.card_tier === "icon") &&
+          prevP &&
+          prevP.card_tier !== up.card_tier
+        ) {
+          newSpecialCards.push({
+            id: generateId(),
+            player_id: up.id,
+            match_id: matchId,
+            card_tier: up.card_tier,
+            edition_label:
+              up.card_tier === "icon" ? "Leyenda · ICON" : "TOTY / TOTS",
+            overall_snapshot: up.overall,
+            name_snapshot: up.name,
+            nickname_snapshot: up.nickname,
+            position_snapshot: up.position,
+            avatar_url_snapshot: up.avatar_url,
+            pace: up.pace,
+            shooting: up.shooting,
+            passing: up.passing,
+            dribbling: up.dribbling,
+            defending: up.defending,
+            physical: up.physical,
+            playstyles: up.playstyles ?? [],
+            reason:
+              up.card_tier === "icon"
+                ? `Hito Leyenda desbloqueado · ${matchSummaryLabel}`
+                : `Hito TOTY/TOTS desbloqueado · ${matchSummaryLabel}`,
+            awarded_at: awardedAt,
+          });
+        }
+      }
+
       const closeRes = await dbPost("closeMatch", {
         matchId,
         winnerId,
         updatedPlayers,
         historyEntries,
+        specialCards: newSpecialCards,
       });
       if (!closeRes.ok && closeRes.configured !== false) {
         return {
@@ -1663,23 +1799,43 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      setState((prev) => ({
-        ...prev,
-        players: updatedPlayers,
-        matchPlayers: latestMatchPlayers,
-        ratingHistory: [...historyEntries, ...prev.ratingHistory],
-        matches: prev.matches.map((m) =>
-          m.id === matchId
-            ? {
-                ...m,
-                status: "finished",
-                mvp_player_id: winnerId,
-                score_a: sg ? sg.scoreA : m.score_a,
-                score_b: sg ? sg.scoreB : m.score_b,
-              }
-            : m
-        ),
-      }));
+      const persistedSpecialCards: SpecialCardRecord[] =
+        Array.isArray(closeRes.specialCards) && closeRes.specialCards.length > 0
+          ? (closeRes.specialCards as SpecialCardRecord[])
+          : newSpecialCards;
+
+      setState((prev) => {
+        const existingIds = new Set(persistedSpecialCards.map((sc) => sc.id));
+        return {
+          ...prev,
+          players: updatedPlayers,
+          matchPlayers: latestMatchPlayers,
+          ratingHistory: [...historyEntries, ...prev.ratingHistory],
+          specialCards: [
+            ...persistedSpecialCards,
+            ...prev.specialCards.filter((sc) => !existingIds.has(sc.id)),
+          ],
+          matches: prev.matches.map((m) =>
+            m.id === matchId
+              ? {
+                  ...m,
+                  status: "finished",
+                  mvp_player_id: winnerId,
+                  score_a: sg ? sg.scoreA : m.score_a,
+                  score_b: sg ? sg.scoreB : m.score_b,
+                  guest_goals_a:
+                    sg && typeof sg.guestGoalsA === "number"
+                      ? Math.max(0, Math.floor(sg.guestGoalsA))
+                      : (m.guest_goals_a ?? 0),
+                  guest_goals_b:
+                    sg && typeof sg.guestGoalsB === "number"
+                      ? Math.max(0, Math.floor(sg.guestGoalsB))
+                      : (m.guest_goals_b ?? 0),
+                }
+              : m
+          ),
+        };
+      });
 
       return { ok: true, winnerId, changes };
     },
@@ -1873,6 +2029,7 @@ export function FutStoreProvider({ children }: { children: React.ReactNode }) {
       ratings: state.ratings,
       ratingHistory: state.ratingHistory,
       subscribers: state.subscribers,
+      specialCards: state.specialCards,
       isAdmin,
       currentPlayer,
       voterFingerprint,
