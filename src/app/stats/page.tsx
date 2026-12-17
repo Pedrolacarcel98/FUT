@@ -35,6 +35,7 @@ interface RankingRow {
 interface RankingDefinition {
   id: string;
   title: string;
+  shortTitle: string;
   subtitle: string;
   icon: React.ComponentType<{ size?: number; className?: string }>;
   accent: string;
@@ -183,6 +184,7 @@ export default function StatsPage() {
       {
         id: "pichichi",
         title: "Pichichi",
+        shortTitle: "Pichichi",
         subtitle: "Máximo goleador histórico",
         icon: Target,
         accent: "text-emerald-400",
@@ -192,6 +194,7 @@ export default function StatsPage() {
       {
         id: "assists",
         title: "Máximo Asistente",
+        shortTitle: "Asistencias",
         subtitle: "Más pases de gol",
         icon: Wand2,
         accent: "text-cyan-400",
@@ -201,6 +204,7 @@ export default function StatsPage() {
       {
         id: "ga",
         title: "Goles + Asistencias",
+        shortTitle: "Goles + Asist.",
         subtitle: "Participación directa en gol",
         icon: Flame,
         accent: "text-orange-400",
@@ -210,6 +214,7 @@ export default function StatsPage() {
       {
         id: "mvp",
         title: "Rey del MVP",
+        shortTitle: "Rey del MVP",
         subtitle: "Más veces mejor jugador",
         icon: Award,
         accent: "text-amber-400",
@@ -219,6 +224,7 @@ export default function StatsPage() {
       {
         id: "talisman",
         title: "Talismán",
+        shortTitle: "Talismán",
         subtitle: "Mayor % de victorias",
         icon: Shield,
         accent: "text-sky-400",
@@ -230,6 +236,7 @@ export default function StatsPage() {
       {
         id: "overall",
         title: "Top Media",
+        shortTitle: "Top Media",
         subtitle: "Mejores cartas del club (OVR)",
         icon: Star,
         accent: "text-yellow-400",
@@ -354,99 +361,68 @@ export default function StatsPage() {
     : null;
 
   return (
-    <div className="space-y-8 pb-6">
+    <div className="space-y-6 pb-6">
       {/* Header */}
       <div>
         <p className="text-xs font-semibold uppercase tracking-widest text-amber-400">
           Salón de la Fama
         </p>
-        <h1 className="font-fut text-3xl sm:text-4xl font-extrabold uppercase tracking-wide text-white">
+        <h1 className="font-fut text-3xl sm:text-4xl font-extrabold uppercase tracking-wide text-white leading-tight">
           Rankings e Historial
         </h1>
-        <p className="text-xs sm:text-sm text-gray-400 mt-1">
-          Clasificaciones completas de los {players.length} jugadores con carta,
-          vitrina histórica de cartas especiales e historial de jornadas.
-        </p>
       </div>
 
-      {/* 6 Podium Cards with "Ver más" */}
-      <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {/* 6 Compact Leader Cards (2 per row on mobile, 3 per row on desktop) + "Ver más" */}
+      <section className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5">
         {rankings.map((pod) => {
           const Icon = pod.icon;
+          const leader = pod.topRows[0] ?? null;
           return (
             <div
               key={pod.id}
-              className="flex flex-col justify-between rounded-3xl border border-[#1F2937] bg-[#111827] p-4 sm:p-5 space-y-4"
+              className="flex flex-col justify-between rounded-2xl sm:rounded-3xl border border-[#1F2937] bg-[#111827] p-3 sm:p-4 space-y-2.5"
             >
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#090D16] border border-[#1F2937]">
-                      <Icon size={20} className={pod.accent} />
-                    </div>
-                    <div className="min-w-0">
-                      <h2 className="font-fut text-xl font-extrabold uppercase text-white leading-none truncate">
-                        {pod.title}
-                      </h2>
-                      <p className="text-[11px] text-gray-400 mt-0.5 truncate">
-                        {pod.subtitle}
-                      </p>
-                    </div>
-                  </div>
+              {/* Title */}
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-xl bg-[#090D16] border border-[#1F2937]">
+                  <Icon size={15} className={pod.accent} />
                 </div>
-
-                <div className="space-y-2">
-                  {pod.topRows.length > 0 ? (
-                    pod.topRows.map((row, idx) => (
-                      <button
-                        key={row.player.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedSpecialCard(null);
-                          setSelectedPlayer(row.player);
-                        }}
-                        className={`w-full flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition ${
-                          idx === 0
-                            ? "bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/15"
-                            : "bg-[#090D16] border border-[#1F2937] hover:border-gray-600"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className={`font-fut text-lg font-extrabold w-5 text-center shrink-0 ${
-                              idx === 0
-                                ? "text-amber-400"
-                                : idx === 1
-                                ? "text-gray-300"
-                                : "text-amber-700"
-                            }`}
-                          >
-                            #{idx + 1}
-                          </span>
-                          <div className="truncate">
-                            <div className="text-sm font-bold text-white truncate">
-                              {row.player.nickname}
-                            </div>
-                            <div className="text-[11px] text-gray-500 truncate">
-                              {row.player.name}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={`font-fut text-base font-extrabold shrink-0 ml-2 ${pod.accent}`}
-                        >
-                          {row.metric}
-                        </span>
-                      </button>
-                    ))
-                  ) : (
-                    <p className="text-xs text-gray-500 py-3 text-center">
-                      Sin datos todavía
-                    </p>
-                  )}
-                </div>
+                <h2 className="font-fut text-sm sm:text-lg font-extrabold uppercase text-white leading-none truncate">
+                  {pod.shortTitle}
+                </h2>
               </div>
 
+              {/* #1 Leader */}
+              {leader ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSpecialCard(null);
+                    setSelectedPlayer(leader.player);
+                  }}
+                  className="w-full rounded-xl sm:rounded-2xl bg-amber-500/10 border border-amber-500/25 px-2.5 py-2 text-left hover:bg-amber-500/15 active:scale-[0.99] transition space-y-0.5"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-fut text-xs font-extrabold text-amber-400 shrink-0">
+                      #1
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold text-white truncate">
+                      {leader.player.nickname}
+                    </span>
+                  </div>
+                  <div
+                    className={`font-fut text-lg sm:text-2xl font-extrabold leading-tight truncate ${pod.accent}`}
+                  >
+                    {leader.metric}
+                  </div>
+                </button>
+              ) : (
+                <div className="rounded-xl bg-[#090D16] border border-[#1F2937] px-2.5 py-3 text-center text-[11px] text-gray-500">
+                  Sin datos
+                </div>
+              )}
+
+              {/* Ver más button */}
               {pod.allRows.length > 0 && (
                 <button
                   type="button"
@@ -454,10 +430,10 @@ export default function StatsPage() {
                     setRankingSearch("");
                     setActiveRankingId(pod.id);
                   }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#1F2937] bg-[#090D16] px-3 py-2.5 text-xs font-bold text-gray-200 hover:border-amber-500/45 hover:text-amber-300 active:scale-[0.99] transition"
+                  className="w-full inline-flex items-center justify-center gap-1 rounded-xl border border-[#1F2937] bg-[#090D16] px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-gray-200 hover:border-amber-500/45 hover:text-amber-300 active:scale-[0.99] transition"
                 >
-                  <span>Ver más ({pod.allRows.length})</span>
-                  <ChevronRight size={14} />
+                  <span>Ver más</span>
+                  <ChevronRight size={13} />
                 </button>
               )}
             </div>
@@ -507,7 +483,7 @@ export default function StatsPage() {
             Todavía no hay cartas especiales en esta categoría.
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
             {filteredGalleryCards.map((card) => {
               const snapshotPlayer = specialCardToPlayer(card);
               const dateLabel = new Date(card.awarded_at).toLocaleDateString(
@@ -517,7 +493,7 @@ export default function StatsPage() {
               return (
                 <div
                   key={card.id}
-                  className="flex flex-col items-center rounded-3xl border border-[#1F2937] bg-[#111827] p-3 sm:p-4 hover:border-amber-500/45 transition space-y-2.5"
+                  className="flex flex-col items-center rounded-2xl sm:rounded-3xl border border-[#1F2937] bg-[#111827] p-2.5 sm:p-4 hover:border-amber-500/45 transition space-y-2"
                 >
                   <div className="flex items-center justify-between w-full gap-1">
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300 truncate">
